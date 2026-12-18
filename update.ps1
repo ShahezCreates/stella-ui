@@ -1,0 +1,26 @@
+# Stella UI updater: fetches the newest build from your private stella-ui repo and installs it.
+param([string]$Install = "D:\Windows CodeBase\StellaUI")
+$ErrorActionPreference = "Stop"
+$repo = Join-Path $env:LOCALAPPDATA "StellaUI\updates"
+if (!(Test-Path (Join-Path $repo ".git"))) {
+    git clone --depth 1 --branch dist https://github.com/ShahezCreates/stella-ui.git $repo
+} else {
+    git -C $repo fetch --depth 1 origin dist
+    git -C $repo reset --hard FETCH_HEAD
+    git -C $repo clean -fd
+}
+$new = Join-Path $repo "StellaUI.exe"
+$cur = Join-Path $Install "StellaUI.exe"
+New-Item -ItemType Directory -Force $Install | Out-Null
+if ((Test-Path $cur) -and ((Get-FileHash $new).Hash -eq (Get-FileHash $cur).Hash)) { "Stella UI is already up to date."; exit 0 }
+if (Get-Process StellaUI -ErrorAction SilentlyContinue) {
+    if (Test-Path $cur) { Start-Process $cur -ArgumentList "--off" }
+    for ($i = 0; $i -lt 20 -and (Get-Process StellaUI -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+    Get-Process StellaUI -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 1
+}
+Copy-Item $new $cur -Force
+Copy-Item (Join-Path $repo "README.txt") $Install -Force
+Unblock-File $cur
+Start-Process $cur
+"Stella UI updated. SHA256: " + (Get-FileHash $cur).Hash

@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <AssemblyName>StellaUI</AssemblyName>
+    <RootNamespace>Frost</RootNamespace>
+    <ApplicationIcon Condition="Exists('assets\stella.ico')">assets\stella.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>Stella UI</Product>
+    <AssemblyTitle>Stella UI</AssemblyTitle>
+    <Version>0.4.0</Version>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>CA1416;WFO1000</NoWarn>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Condition="Exists('assets\walls\ice.jpg')" Include="assets\walls\ice.jpg" LogicalName="Frost.walls.ice.jpg" />
+    <EmbeddedResource Condition="Exists('assets\walls\aurora.jpg')" Include="assets\walls\aurora.jpg" LogicalName="Frost.walls.aurora.jpg" />
+    <EmbeddedResource Condition="Exists('assets\walls\snow.jpg')" Include="assets\walls\snow.jpg" LogicalName="Frost.walls.snow.jpg" />
+    <EmbeddedResource Condition="Exists('assets\walls\dusk.jpg')" Include="assets\walls\dusk.jpg" LogicalName="Frost.walls.dusk.jpg" />
+  </ItemGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+    <RuntimeHostConfigurationOption Include="System.GC.RetainVM" Value="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+</Project>
