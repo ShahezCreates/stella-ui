@@ -257,7 +257,7 @@ public class MusicWindow : Form
         }
 
         // ---- lyrics as a constellation ----
-        double pos = m.LivePosition + 0.25;   // a quarter second early reads better
+        double pos = m.LivePosition + 0.05;
         if (lines != null) DrawLyrics(g, pos, W, H);
         else
         {
@@ -293,61 +293,59 @@ public class MusicWindow : Form
                           v * v * v * a.Y + 3 * v * v * u * b.Y + 3 * v * u * u * c.Y + u * u * u * d.Y);
     }
 
-    /// <summary>Each line gets its own curve: it can come in from any side, climb, dive or swing in an S,
-    /// and every word has its own size. Words always read left to right along the curve.</summary>
+    static readonly StringFormat Tight = MakeTight();
+    static StringFormat MakeTight() { var f = (StringFormat)StringFormat.GenericTypographic.Clone(); f.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces; return f; }
+
+    /// <summary>Each line gets its own straight path at a random angle and place, and every word its own size.
+    /// Words are spaced by their real measured width plus a gap, so they never touch.</summary>
     Layout MakeLayout(Graphics g, int idx, int W, int H)
     {
         var words = lines[idx].Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         int n = words.Length;
         var rnd = new Random(idx * 7919 + n * 31 + (linesFor?.Length ?? 0));
-        // a start and end anywhere in the middle area, at a random angle (steep is fine)
-        float mx = W * 0.1f, my = H * 0.17f;
-        PointF Rand(float x0, float x1, float y0, float y1) => new(x0 + (float)rnd.NextDouble() * (x1 - x0), y0 + (float)rnd.NextDouble() * (y1 - y0));
-        PointF p0, p3;
-        switch (rnd.Next(4))
-        {
-            case 0: p0 = Rand(mx, W * 0.3f, my, H - my); p3 = Rand(W * 0.7f, W - mx, my, H - my); break;            // across
-            case 1: p0 = Rand(mx, W * 0.45f, my, H * 0.35f); p3 = Rand(W * 0.55f, W - mx, H * 0.6f, H - my); break; // diving
-            case 2: p0 = Rand(mx, W * 0.45f, H * 0.6f, H - my); p3 = Rand(W * 0.55f, W - mx, my, H * 0.35f); break; // climbing
-            default: p0 = Rand(W * 0.3f, W * 0.45f, my, H * 0.3f); p3 = Rand(W * 0.55f, W * 0.7f, H * 0.7f, H - my); break; // falling
-        }
-        var p1 = Rand(mx, W - mx, my, H - my); var p2 = Rand(mx, W - mx, my, H - my);
-        if (p0.X > p3.X) (p0, p3, p1, p2) = (p3, p0, p2, p1);
-        // sample the curve
-        const int N = 240;
-        var pts = new PointF[N + 1]; var acc = new float[N + 1];
-        for (int i = 0; i <= N; i++) { pts[i] = Bez(p0, p1, p2, p3, i / (float)N); if (i > 0) acc[i] = acc[i - 1] + (float)Math.Sqrt(Math.Pow(pts[i].X - pts[i - 1].X, 2) + Math.Pow(pts[i].Y - pts[i - 1].Y, 2)); }
-        float L = acc[N];
-        // sizes: a mix of small and big words; long words lean bigger
-        var size = new float[n]; var wid = new float[n];
+        var size = new float[n]; var wid = new float[n]; var hgt = new float[n];
         for (int i = 0; i < n; i++)
         {
             double r = rnd.NextDouble();
-            float px = (float)(r < 0.35 ? 22 + r * 30 : r < 0.8 ? 34 + r * 18 : 58 + r * 26);
-            if (words[i].Length >= 7) px *= 1.15f;
+            float px = (float)(r < 0.35 ? 24 + r * 28 : r < 0.8 ? 36 + r * 16 : 56 + r * 22);
+            if (words[i].Length >= 7) px *= 1.12f;
             size[i] = px * s;
         }
-        float gap = 16 * s, total;
+        float GapOf(int i) => 14 * s + size[i] * 0.14f;   // room for the sung word's small pop
         float Measure()
         {
             float sum = 0;
-            for (int i = 0; i < n; i++) { using var f = Theme.Current.MakeFont(size[i], FontStyle.Bold); wid[i] = g.MeasureString(words[i], f).Width * 0.9f; sum += wid[i] + (i > 0 ? gap : 0); }
+            for (int i = 0; i < n; i++)
+            {
+                using var f = Theme.Current.MakeFont(size[i], FontStyle.Bold);
+                var sz = g.MeasureString(words[i], f, PointF.Empty, Tight);
+                wid[i] = sz.Width; hgt[i] = sz.Height;
+                sum += wid[i] + (i > 0 ? Math.Max(GapOf(i - 1), GapOf(i)) : 0);
+            }
             return sum;
         }
-        total = Measure();
-        if (total > L * 0.94f) { float k = L * 0.94f / total; for (int i = 0; i < n; i++) size[i] = Math.Max(14 * s, size[i] * k); gap *= k; total = Measure(); }
-        float d = Math.Max(0, (L - total) / 2);
-        var lay = new Layout { Words = words, Pos = new PointF[n], Angle = new float[n], Size = size, Curve = pts };
-        int j = 0;
+        // a straight path: mostly gentle tilts, sometimes steep
+        double pick = rnd.NextDouble();
+        float ang = (float)(pick < 0.5 ? (rnd.NextDouble() - 0.5) * 30 : (rnd.NextDouble() < 0.5 ? -1 : 1) * (18 + rnd.NextDouble() * 22));
+        double rad = ang * Math.PI / 180; float cos = (float)Math.Cos(rad), sin = (float)Math.Sin(rad);
+        // longest it can be and stay inside the safe area
+        float safeW = W * 0.8f, safeH = H * 0.56f;
+        float maxLen = Math.Min(safeW / Math.Max(0.01f, Math.Abs(cos)), safeH / Math.Max(0.01f, Math.Abs(sin)));
+        float total = Measure();
+        if (total > maxLen) { float k = maxLen / total; for (int i = 0; i < n; i++) size[i] = Math.Max(16 * s, size[i] * k); total = Measure(); }
+        // centre somewhere that keeps the whole line on screen
+        float hx = Math.Abs(cos) * total / 2, hy = Math.Abs(sin) * total / 2;
+        float cxMin = W * 0.1f + hx, cxMax = W * 0.9f - hx, cyMin = H * 0.2f + hy, cyMax = H * 0.76f - hy;
+        float cx = cxMin < cxMax ? cxMin + (float)rnd.NextDouble() * (cxMax - cxMin) : W / 2f;
+        float cy = cyMin < cyMax ? cyMin + (float)rnd.NextDouble() * (cyMax - cyMin) : H * 0.48f;
+        var lay = new Layout { Words = words, Pos = new PointF[n], Angle = new float[n], Size = size };
+        float d = -total / 2;
         for (int i = 0; i < n; i++)
         {
-            float centre = d + wid[i] / 2;
-            while (j < N && acc[j + 1] < centre) j++;
-            int a = Math.Max(0, j - 2), b = Math.Min(N, j + 3);
-            lay.Pos[i] = pts[Math.Min(N, j)];
-            float ang = (float)(Math.Atan2(pts[b].Y - pts[a].Y, pts[b].X - pts[a].X) * 180 / Math.PI);
-            lay.Angle[i] = Math.Clamp(ang, -75, 75);
-            d += wid[i] + gap;
+            float c = d + wid[i] / 2;
+            lay.Pos[i] = new PointF(cx + cos * c, cy + sin * c);
+            lay.Angle[i] = ang;
+            d += wid[i] + (i + 1 < n ? Math.Max(GapOf(i), GapOf(i + 1)) : 0);
         }
         return lay;
     }
@@ -357,8 +355,6 @@ public class MusicWindow : Form
         int idx = -1;
         for (int i = 0; i < lines.Count; i++) { if (lines[i].Time <= pos) idx = i; else break; }
         if (idx < 0) { Center(g, "♪", 40, 160, H / 2f - 30 * s, false); return; }
-        // the line before drifts away and fades behind the current one
-        if (idx > 0) DrawLine(g, idx - 1, double.MaxValue, Math.Max(0, 1 - (pos - lines[idx].Time) / 0.9) * 0.4, W, H);
         double end = idx + 1 < lines.Count ? lines[idx + 1].Time : lines[idx].Time + 5;
         double lineLen = Math.Min(end - lines[idx].Time, 7);
         double progress = lineLen <= 0 ? 1 : (pos - lines[idx].Time) / lineLen;
@@ -377,27 +373,26 @@ public class MusicWindow : Form
         int shown = done ? n : Math.Clamp((int)Math.Floor(wordsF) + 1, 1, n);
         int a = (int)(255 * fade);
         if (a <= 2) return;
-        // the faint path the words travel on
-        if (lay.Curve != null)
-            using (var path = new Pen(Color.FromArgb(a / 9, 255, 255, 255), 1.2f * s)) g.DrawCurve(path, lay.Curve.Where((_, i) => i % 12 == 0).ToArray());
-        float drift = done ? (float)(1 - fade) * 40 * s : 0;
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-        for (int i = 0; i < n; i++)
+        // only the words already sung are on screen; the next one appears when it's sung
+        for (int i = 0; i < shown; i++)
         {
-            bool sung = i < shown, current = !done && i == shown - 1;
-            float age = current ? (float)Math.Clamp(wordsF - i, 0, 1) : 1;
-            float pop = current ? 1 + 0.35f * (1 - age) + 0.12f * flash : 1;
-            int wa = sung ? (current ? a : a * 215 / 255) : a * 45 / 255;
+            bool current = !done && i == shown - 1;
+            float age = current ? (float)Math.Clamp((wordsF - i) * 3, 0, 1) : 1;   // quick fade-in as it's sung
+            float pop = current ? 1 + 0.06f * (1 - age) : 1;
+            int wa = (int)((current ? a : a * 225 / 255) * (0.25f + 0.75f * age));
             var st = g.Save();
-            g.TranslateTransform(lay.Pos[i].X, lay.Pos[i].Y - drift);
+            g.TranslateTransform(lay.Pos[i].X, lay.Pos[i].Y);
             g.RotateTransform(lay.Angle[i]);
             g.ScaleTransform(pop, pop);
             using var f = Theme.Current.MakeFont(lay.Size[i], FontStyle.Bold);
+            var box = new RectangleF(-800 * s, -150 * s, 1600 * s, 300 * s);
+            var sf = (StringFormat)Tight.Clone(); sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
             if (current)
-                for (int k = 4; k >= 1; k--)
-                    using (var glow = new SolidBrush(Color.FromArgb(a / 7, c1))) g.DrawString(lay.Words[i], f, glow, new RectangleF(-600 * s + k * 1.5f * s, -100 * s + k * s, 1200 * s, 200 * s), sf);
+                for (int k = 3; k >= 1; k--)
+                    using (var glow = new SolidBrush(Color.FromArgb(wa / 8, c1))) g.DrawString(lay.Words[i], f, glow, new RectangleF(box.X + k * s, box.Y + k * s, box.Width, box.Height), sf);
             var col = current ? Look.Mix(Color.White, c1, 0.18f) : Color.White;
-            using (var wb = new SolidBrush(Color.FromArgb(wa, col))) g.DrawString(lay.Words[i], f, wb, new RectangleF(-600 * s, -100 * s, 1200 * s, 200 * s), sf);
+            using (var wb = new SolidBrush(Color.FromArgb(wa, col))) g.DrawString(lay.Words[i], f, wb, box, sf);
+            sf.Dispose();
             g.Restore(st);
         }
     }
