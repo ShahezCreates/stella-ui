@@ -40,7 +40,7 @@ public class MenuBarWindow : LayeredWindow
         timer.Tick += (_, _) =>
         {
             UpdateActiveApp();
-            bool playing = App.Settings.Island && Theme.Current.Animations && App.Media.Current?.playing == true;
+            bool playing = App.Settings.Island && !App.Settings.Notch && Theme.Current.Animations && App.Media.Current?.playing == true;
             timer.Interval = playing ? 120 : 1000;
             if (playing) anim += 0.12;
             Render(playing);
@@ -266,7 +266,7 @@ public class MenuBarWindow : LayeredWindow
                 if (mw < 0) continue;
                 rx -= mw; Module(name, rx, true); rx -= gap + 2 * s;
             }
-            bool island = App.Settings.Island && (t.BarCenter ?? new string[0]).Contains("island");
+            bool island = App.Settings.Island && !App.Settings.Notch && (t.BarCenter ?? new string[0]).Contains("island");
             if (island) DrawIsland(g, W, H, lx, rx);
         }
         SetBitmap(bmp, Location);

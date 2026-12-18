@@ -39,6 +39,15 @@ WHAT YOU GET
 - Dock: pinned and open apps, live window previews, smaller icons.
 - Desktop widgets: clock, weather, system rings and a calendar.
 - Stella, your assistant: Ctrl+Alt+S, the AI tab, or Tab in the drawer.
+- Notch at the top centre: shows what's playing with bars that follow the sound.
+  Point at it to open it (controls, time, weather). Double-click it for eyes
+  that blink and look at your mouse. Right-click for options.
+- Music mode (click the notch while music plays, or Ctrl+Alt+M): full screen,
+  the desktop disappears, the screen edges glow in the album's colours and
+  pulse with the beat, and synced lyrics appear word by word (lyrics from
+  lrclib.net when the song has them). Works with Spotify desktop and any
+  player Windows' media controls see. Esc hides it; the song keeps playing.
+- "hello" is written on screen each time Stella UI starts (menu to turn off).
 
 MAKE IT YOURS
 Star menu > Theme: Auto (default), Midnight, Ocean, Rose, Forest, Light, Minimal.

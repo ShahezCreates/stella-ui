@@ -58,8 +58,33 @@ public static class App
     public static void AskStella() { center?.HidePanel(); if (drawer != null && drawer.IsOpen) drawer.HideDrawer(); drawer?.Toggle(true); }
     public static void RebuildDock() => dock?.Rebuild();
 
+    static NotchWindow notch;
+    static MusicWindow music;
+
+    /// <summary>Full-screen music: hide everything else, show the music view.</summary>
+    public static void ShowMusicMode()
+    {
+        if (music == null) return;
+        if (music.IsOpen) { music.HideMusic(); return; }
+        center?.HidePanel();
+        if (drawer != null && drawer.IsOpen) drawer.HideDrawer();
+        try { bar.Hide(); dock.Hide(); widget.Hide(); pill.WantVisible = false; pill.RefreshPill(); } catch { }
+        notch.SetMusicMode(true);
+        music.ShowMusic();
+    }
+
+    /// <summary>Music view hidden (Esc): bring the desktop back; the song keeps playing.</summary>
+    public static void MusicModeClosed()
+    {
+        ApplyChrome();
+        widget.Apply();
+        notch.SetMusicMode(false);
+    }
+
     static void OnFullscreen(bool full)
     {
+        if (music != null && music.IsOpen) return;   // that "full-screen app" is our own music view
+        notch?.SetFullscreen(full);
         Mark("fullscreen " + full);
         pill.WantVisible = full;
         if (full) { center.HidePanel(); }
@@ -73,6 +98,7 @@ public static class App
         if (center != null && center.IsOpen && (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 && Native.GetCursorPos(out var cp)
             && !center.Bounds.Contains(cp.X, cp.Y)) center.HidePanel();
         if (Native.GetCursorPos(out var cur)) bar?.AutoHideTick(new Point(cur.X, cur.Y));
+        WinKey.CatchStart();
         if (!Settings.CenterOnTopEdge || Settings.BarAutoHide || center == null || center.IsOpen || pill.WantVisible) { edgeSince = DateTime.MaxValue; return; }
         if (!Native.GetCursorPos(out var p)) return;
         var b = Screen.PrimaryScreen.Bounds;
@@ -139,6 +165,9 @@ public static class App
         center = new CenterWindow();
         pill = new PillWindow();
         drawer = new DrawerWindow();
+        music = new MusicWindow();
+        notch = new NotchWindow();
+        notch.Start();
         AppCatalog.LoadCache();
         AppCatalog.ScanInBackground(owner);
         bar.FullscreenAppChanged += OnFullscreen;
@@ -153,9 +182,10 @@ public static class App
 
         shell = new ShellWatcher();
         shell.ExplorerRestarted += () => Reload();
-        shell.HotKey += id => { if (id == 1) ToggleDrawer(); else if (id == 2) AskStella(); };
+        shell.HotKey += id => { if (id == 1) ToggleDrawer(); else if (id == 2) AskStella(); else if (id == 3) ShowMusicMode(); };
         shell.RegisterDrawerKey();
         WinKey.Pressed += ToggleDrawer;
+        WinKey.StartCaught += () => owner.BeginInvoke(new Action(async () => { await Task.Delay(120); if (drawer != null && !drawer.IsOpen) ToggleDrawer(); }));
         WinKey.Start(owner);
         Clocks.TimerDone += () =>
         {
@@ -189,6 +219,7 @@ public static class App
         {
             Mark("housekeeping");
             EnsureChrome();
+            if (music == null || !music.IsOpen) notch?.KeepOnTop();
             if (!ForegroundIsFullscreen()) { bar.ClearStaleFullscreen(); dock.ClearStaleFullscreen(); }
             // never keep the Windows taskbar hidden unless our dock is really there
             if (Settings.HideTaskbar && Settings.Dock)
@@ -203,6 +234,7 @@ public static class App
         Wallpapers.Apply(Settings.Scene);
         await RefreshLook();
         widget.Apply();
+        if (Settings.HelloOnStart) try { new HelloWindow().Play(); } catch (Exception ex) { LogError(ex); }
         await Weather.RefreshAsync();
 
         if (!Settings.SeenWelcome)
@@ -267,6 +299,7 @@ public static class App
         Settings.Save();
         ApplyChrome();
         widget.Apply();
+        notch?.Apply();
     }
 
     public static void SetScene(string scene)
@@ -344,6 +377,7 @@ public static class App
         edgeTimer.Stop();
         try { WinKey.Stop(); } catch { }
         try { Switches.RestoreWindowAnimations(Settings.OriginalMinAnimate); Settings.OriginalMinAnimate = -1; } catch { }
+        try { music?.HideMusic(); music?.Close(); notch?.Close(); } catch { }
         try { center.Dispose(); pill.Close(); drawer.HideDrawer(); drawer.Close(); } catch { }
         try { DarkMode.Restore(); } catch { }
         try { widget.Close(); } catch { }

@@ -46,6 +46,9 @@ public class Settings
     public bool BarAutoHide { get; set; } = true;
     public int OriginalMinAnimate { get; set; } = -1;
     public List<string> WorldClocks { get; set; }
+    public bool Notch { get; set; } = true;
+    public bool NotchEyes { get; set; }
+    public bool HelloOnStart { get; set; } = true;
 
     public static string Folder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StellaUI");
     /// <summary>Carry settings over from the old Frost name, so pinned apps and choices survive the rename.</summary>

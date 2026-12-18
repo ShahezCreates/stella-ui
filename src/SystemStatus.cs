@@ -29,6 +29,9 @@ public class MediaInfo
     public double duration { get; set; }
     public string art { get; set; }        // data: URL
     public string accent { get; set; }     // "r,g,b" picked from the album art
+    public DateTime stamp { get; set; } = DateTime.UtcNow;   // when position was read
+    /// <summary>Where the song is now, counting the time since Windows last told us.</summary>
+    public double LivePosition => playing ? Math.Min(duration > 0 ? duration : double.MaxValue, position + (DateTime.UtcNow - stamp).TotalSeconds) : position;
 }
 
 public class MediaService

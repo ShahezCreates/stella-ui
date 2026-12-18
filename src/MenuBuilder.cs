@@ -69,7 +69,8 @@ public static class MenuBuilder
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Open Stella Center", null, (_, _) => App.ToggleCenter());
         m.Items.Add("Ask Stella (Ctrl+Alt+S)", null, (_, _) => App.AskStella());
-        m.Items.Add("All apps (Alt+Space)", null, (_, _) => App.ToggleDrawer());
+        m.Items.Add("All apps (Windows key)", null, (_, _) => App.ToggleDrawer());
+        m.Items.Add("Music mode (Ctrl+Alt+M)", null, (_, _) => App.ShowMusicMode());
 
         ToolStripMenuItem Sub(string label)
         {
@@ -99,6 +100,8 @@ public static class MenuBuilder
         theme.DropDownItems.Add("Edit theme file…  (colours, sizes, layout)", null, (_, _) => Theme.OpenInEditor());
         m.Items.Add(new ToolStripSeparator());
 
+        m.Items.Add(Check("Notch at the top", s.Notch, v => { s.Notch = v; App.SettingsChanged(); }));
+        m.Items.Add(Check("Say hello when Stella UI starts", s.HelloOnStart, v => { s.HelloOnStart = v; App.Settings.Save(); }));
         m.Items.Add(Check("Desktop widgets", s.DesktopWidget, v => { s.DesktopWidget = v; App.SettingsChanged(); }));
         m.Items.Add(Check("Windows key opens your apps", s.WinKeyOpensDrawer, v => { s.WinKeyOpensDrawer = v; App.SettingsChanged(); }));
         m.Items.Add(Check("Hide the top bar while using an app", s.BarAutoHide, v => { s.BarAutoHide = v; App.SettingsChanged(); }));

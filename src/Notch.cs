@@ -1,0 +1,353 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO;
+using System.Windows.Forms;
+using static Frost.Native;
+
+namespace Frost;
+
+/// <summary>"hello", written across the screen when Stella UI starts, then fading away.</summary>
+public class HelloWindow : LayeredWindow
+{
+    readonly Timer timer = new() { Interval = 33 };
+    readonly DateTime start = DateTime.Now;
+    float s = 1;
+    GraphicsPath word; RectangleF wordBounds;
+
+    public HelloWindow()
+    {
+        Text = "Stella UI Hello";
+        timer.Tick += (_, _) => Frame();
+    }
+
+    protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x20 /*click-through*/ | 0x08000000; return cp; } }
+
+    public void Play()
+    {
+        var b = Screen.PrimaryScreen.Bounds;
+        s = DpiScaleAt(new Point(b.Left + b.Width / 2, b.Top + b.Height / 2));
+        int w = (int)(820 * s), h = (int)(320 * s);
+        Bounds = new Rectangle(b.Left + (b.Width - w) / 2, b.Top + (b.Height - h) / 2 - (int)(30 * s), w, h);
+        word = new GraphicsPath();
+        FontFamily fam = null;
+        foreach (var n in new[] { "Segoe Script", "Ink Free", "Segoe Print", "Segoe UI Light" })
+            try { fam = new FontFamily(n); break; } catch { }
+        fam ??= FontFamily.GenericSansSerif;
+        word.AddString("hello", fam, (int)FontStyle.Regular, 170 * s, new PointF(0, 0), StringFormat.GenericTypographic);
+        wordBounds = word.GetBounds();
+        using (var m = new Matrix()) { m.Translate((w - wordBounds.Width) / 2 - wordBounds.X, (h - wordBounds.Height) / 2 - wordBounds.Y); word.Transform(m); }
+        wordBounds = word.GetBounds();
+        if (!IsHandleCreated) CreateHandle();
+        Show();
+        Frame();
+        timer.Start();
+    }
+
+    void Frame()
+    {
+        double t = (DateTime.Now - start).TotalSeconds;
+        const double write = 1.7, hold = 0.7, fade = 0.6;
+        if (t > write + hold + fade) { timer.Stop(); Close(); return; }
+        double reveal = Math.Clamp(t / write, 0, 1);
+        reveal = 1 - Math.Pow(1 - reveal, 2);
+        double alpha = t < write + hold ? 1 : 1 - (t - write - hold) / fade;
+        double fill = Math.Clamp((t - write * 0.75) / 0.5, 0, 1);
+        var accent = Theme.Current.AccentColor;
+        using var bmp = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float x = wordBounds.X + (float)(wordBounds.Width * reveal) + 6 * s;
+            g.SetClip(new RectangleF(0, 0, x, Height));
+            int a = (int)(255 * alpha);
+            for (int i = 5; i >= 1; i--)   // soft glow in the accent colour
+                using (var glow = new Pen(Color.FromArgb((int)(a * 0.07), accent), (3 + i * 4) * s) { LineJoin = LineJoin.Round })
+                    g.DrawPath(glow, word);
+            using (var shadow = new Pen(Color.FromArgb((int)(a * 0.35), 0, 0, 0), 4 * s)) { g.TranslateTransform(2 * s, 3 * s); g.DrawPath(shadow, word); g.ResetTransform(); }
+            using (var b = new SolidBrush(Color.FromArgb((int)(a * fill), 255, 255, 255))) g.FillPath(b, word);
+            using (var pen = new Pen(Color.FromArgb(a, 255, 255, 255), 2.6f * s) { LineJoin = LineJoin.Round }) g.DrawPath(pen, word);
+            // the "pen tip" travelling along
+            if (reveal < 1) using (var tip = new SolidBrush(Color.FromArgb(a, Color.White))) g.FillEllipse(tip, x - 10 * s, wordBounds.Bottom - (float)(wordBounds.Height * (0.35 + 0.3 * Math.Sin(t * 9))) - 5 * s, 8 * s, 8 * s);
+        }
+        SetBitmap(bmp, Location);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e) { timer.Stop(); UnregisterAppBar(); }
+    protected override void Dispose(bool disposing) { if (disposing) { timer.Dispose(); word?.Dispose(); } base.Dispose(disposing); }
+}
+
+/// <summary>The notch: a small black shape hanging from the middle of the top edge. It shows what's playing
+/// (cover and bars that move with the real sound), grows when you point at it, and double-click gives it eyes.</summary>
+public class NotchWindow : LayeredWindow
+{
+    readonly Timer timer = new() { Interval = 1000 };
+    readonly List<(RectangleF r, Action a)> hits = new();
+    float s = 1; int W, H;
+    float openK, level; bool hovering; DateTime hoverSince = DateTime.MaxValue, nextBlink = DateTime.Now.AddSeconds(3), blinkUntil;
+    Bitmap art; string artFor;
+    string lastKey = "";
+    bool hiddenForFullscreen, musicMode;
+    DateTime lastClick; Timer clickTimer;
+
+    public NotchWindow()
+    {
+        Text = "Stella UI Notch";
+        timer.Tick += (_, _) => Tick();
+        MouseUp += OnUp;
+        App.Media.Changed += () => Render(true);
+        Theme.Changed += () => { Place(); Render(true); };
+        clickTimer = new Timer { Interval = SystemInformation.DoubleClickTime };
+        clickTimer.Tick += (_, _) => { clickTimer.Stop(); SingleClick(); };
+    }
+
+    protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x08000000 /*no activate*/; return cp; } }
+
+    public void Start()
+    {
+        if (!IsHandleCreated) CreateHandle();
+        Place();
+        if (App.Settings.Notch) Show();
+        timer.Start();
+        Render(true);
+    }
+
+    void Place()
+    {
+        var b = Screen.PrimaryScreen.Bounds;
+        s = DpiScaleAt(new Point(b.Left + b.Width / 2, b.Top + 5));
+        W = (int)(420 * s); H = (int)(118 * s);
+        Bounds = new Rectangle(b.Left + (b.Width - W) / 2, b.Top, W, H);
+    }
+
+    public void SetFullscreen(bool full) { hiddenForFullscreen = full; Apply(); }
+    public void SetMusicMode(bool on) { musicMode = on; Apply(); }
+    public void Apply()
+    {
+        bool want = App.Settings.Notch && !hiddenForFullscreen && !musicMode;
+        if (want && !Visible) { Show(); SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); Render(true); }
+        else if (!want && Visible) Hide();
+    }
+
+    public void KeepOnTop() { if (Visible) SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+
+    RectangleF Shape()
+    {
+        var m = App.Media.Current;
+        bool eyes = App.Settings.NotchEyes;
+        float cw = (m != null ? 200 : eyes ? 150 : 120) * s, ch = 30 * s;
+        float ow = 390 * s, oh = 104 * s;
+        float k = (float)(1 - Math.Pow(1 - openK, 3));
+        float w = cw + (ow - cw) * k, h = ch + (oh - ch) * k;
+        return new RectangleF((W - w) / 2, 0, w, h);
+    }
+
+    void Tick()
+    {
+        if (!Visible) return;
+        var m = App.Media.Current;
+        bool eyes = App.Settings.NotchEyes;
+        // open while pointed at (after a short pause so passing by doesn't pop it open)
+        var shape = Shape();
+        var cur = Cursor.Position;
+        var local = new PointF(cur.X - Left, cur.Y - Top);
+        bool over = shape.Contains(local) || (openK > 0.5f && RectangleF.Inflate(shape, 10 * s, 10 * s).Contains(local));
+        if (over) { if (hoverSince == DateTime.MaxValue) hoverSince = DateTime.Now; } else hoverSince = DateTime.MaxValue;
+        hovering = over && (DateTime.Now - hoverSince).TotalMilliseconds > 220;
+        float target = hovering ? 1 : 0;
+        bool animating = Math.Abs(openK - target) > 0.001f;
+        if (animating) openK = target > openK ? Math.Min(1, openK + 0.14f) : Math.Max(0, openK - 0.14f);
+        if (m?.playing == true) { float p = AudioMeter.Peak(); level = Math.Max(p, level * 0.8f); } else level *= 0.8f;
+        bool live = animating || over || (m?.playing == true) || eyes;
+        timer.Interval = live ? 50 : 1000;
+        Render(false);
+    }
+
+    void Render(bool force)
+    {
+        if (!IsHandleCreated || !Visible) return;
+        var t = Theme.Current; var m = App.Media.Current;
+        bool eyes = App.Settings.NotchEyes;
+        var now = DateTime.Now;
+        if (eyes && now > nextBlink) { blinkUntil = now.AddMilliseconds(130); nextBlink = now.AddSeconds(2.5 + new Random().NextDouble() * 4); }
+        bool blink = now < blinkUntil;
+        var cur = Cursor.Position;
+        string key = $"{openK:0.00}|{(int)(level * 20)}|{m?.title}|{m?.playing}|{now:HHmm}|{blink}|{(eyes ? cur.X / 40 + "," + cur.Y / 40 : "")}|{t.AccentColor.ToArgb()}";
+        if (!force && key == lastKey) return;
+        lastKey = key;
+        hits.Clear();
+        using var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            var r = Shape();
+            using (var path = NotchPath(r, Math.Min(r.Height * 0.45f, (14 + 10 * openK) * s)))
+            {
+                using (var b = new SolidBrush(Color.FromArgb(250, 4, 4, 6))) g.FillPath(b, path);
+                using var pen = new Pen(Color.FromArgb(28, 255, 255, 255), 1); g.DrawPath(pen, path);
+            }
+            var accent = AccentOf(m, t);
+            float cy = 15 * s;
+
+            // ---- compact row (always drawn; the open view adds below it) ----
+            if (m != null)
+            {
+                var ar = new RectangleF(r.X + 12 * s, cy - 9 * s, 18 * s, 18 * s);
+                DrawArt(g, m, ar, 5 * s, accent);
+                // four bars that follow the real loudness
+                float bx = r.Right - 40 * s;
+                using var bb = new SolidBrush(accent);
+                for (int i = 0; i < 4; i++)
+                {
+                    double wob = m.playing ? 0.35 + 0.65 * Math.Abs(Math.Sin(now.Ticks / 1.6e6 * (1 + i * 0.37) + i)) : 0.2;
+                    float bh = (float)(16 * s * Math.Clamp(0.18 + level * 1.4 * wob, 0.15, 1));
+                    using var p = RoundRect(new RectangleF(bx + i * 6 * s, cy - bh / 2, 3.2f * s, bh), 1.6f * s);
+                    g.FillPath(bb, p);
+                }
+            }
+            if (eyes) DrawEyes(g, r.X + r.Width / 2, cy, accent, blink, cur);
+            else if (m == null && openK < 0.3f)
+                using (var dot = new SolidBrush(Color.FromArgb(60, 255, 255, 255))) g.FillEllipse(dot, r.X + r.Width / 2 - 3 * s, cy - 3 * s, 6 * s, 6 * s);
+
+            // ---- open view ----
+            if (openK > 0.55f)
+            {
+                int a = (int)(255 * Math.Clamp((openK - 0.55f) / 0.45f, 0, 1));
+                var body = new RectangleF(r.X + 16 * s, r.Y + 32 * s, r.Width - 32 * s, r.Height - 40 * s);
+                using var f1 = t.MakeFont(14 * s, FontStyle.Bold);
+                using var f2 = t.MakeFont(12 * s);
+                using var w1 = new SolidBrush(Color.FromArgb(a, 255, 255, 255));
+                using var w2 = new SolidBrush(Color.FromArgb(a * 160 / 255, 255, 255, 255));
+                var nowrap = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                if (m != null)
+                {
+                    var ar = new RectangleF(body.X, body.Y + 4 * s, 56 * s, 56 * s);
+                    DrawArt(g, m, ar, 10 * s, accent);
+                    float tx = ar.Right + 12 * s, tw = body.Right - tx - 120 * s;
+                    g.DrawString(m.title, f1, w1, new RectangleF(tx, body.Y + 8 * s, tw, 20 * s), nowrap);
+                    g.DrawString(m.artist, f2, w2, new RectangleF(tx, body.Y + 28 * s, tw, 18 * s), nowrap);
+                    float py = body.Y + 52 * s;
+                    using (var pb = new SolidBrush(Color.FromArgb(a / 4, 255, 255, 255))) g.FillRectangle(pb, tx, py, tw, 3 * s);
+                    if (m.duration > 0) using (var pb = new SolidBrush(Color.FromArgb(a, accent))) g.FillRectangle(pb, tx, py, (float)(tw * Math.Clamp(m.LivePosition / m.duration, 0, 1)), 3 * s);
+                    float bx = body.Right - 112 * s, by = body.Y + 18 * s;
+                    Btn(g, new RectangleF(bx, by, 26 * s, 26 * s), Icons.Prev, a, () => App.Media.Command("prev"));
+                    Btn(g, new RectangleF(bx + 30 * s, by, 26 * s, 26 * s), m.playing ? Icons.Pause : Icons.Play, a, () => App.Media.Command("toggle"));
+                    Btn(g, new RectangleF(bx + 60 * s, by, 26 * s, 26 * s), Icons.Next, a, () => App.Media.Command("next"));
+                    Btn(g, new RectangleF(bx + 90 * s, by, 26 * s, 26 * s), Icons.Max, a, App.ShowMusicMode);
+                }
+                else
+                {
+                    using var big = t.MakeFont(30 * s);
+                    g.DrawString(now.ToString("h:mm"), big, w1, body.X - 2 * s, body.Y);
+                    g.DrawString(now.ToString("dddd, d MMMM"), f2, w2, body.X, body.Y + 42 * s);
+                    var w = App.Weather.Current;
+                    if (w != null)
+                    {
+                        MenuBarWindow.DrawWeatherGlyph(g, w.Category, w.isDay, new RectangleF(body.Right - 150 * s, body.Y + 8 * s, 26 * s, 26 * s));
+                        g.DrawString($"{WeatherInfo.R(w.temp)}°  {w.Description}", f2, w1, new RectangleF(body.Right - 118 * s, body.Y + 12 * s, 118 * s, 18 * s), nowrap);
+                    }
+                    Btn(g, new RectangleF(body.Right - 64 * s, body.Y + 38 * s, 26 * s, 26 * s), Icons.Sliders, a, () => App.ToggleCenter());
+                    Btn(g, new RectangleF(body.Right - 32 * s, body.Y + 38 * s, 26 * s, 26 * s), Icons.Grid, a, App.ToggleDrawer);
+                }
+            }
+        }
+        SetBitmap(bmp, Location);
+    }
+
+    static Color AccentOf(MediaInfo m, Theme t)
+    {
+        if (m?.accent is string acc) { var p = acc.Split(','); if (p.Length == 3 && int.TryParse(p[0], out var r) && int.TryParse(p[1], out var g) && int.TryParse(p[2], out var b)) return Color.FromArgb(255, r, g, b); }
+        return t.AccentColor;
+    }
+
+    void DrawArt(Graphics g, MediaInfo m, RectangleF r, float rad, Color accent)
+    {
+        if (artFor != m.art)
+        {
+            artFor = m.art; art?.Dispose(); art = null;
+            try { if (m.art != null) art = new Bitmap(new MemoryStream(Convert.FromBase64String(m.art[(m.art.IndexOf(',') + 1)..]))); } catch { }
+        }
+        using var clip = RoundRect(r, rad);
+        if (art != null) { var st = g.Save(); g.SetClip(clip, CombineMode.Intersect); g.DrawImage(art, r); g.Restore(st); }
+        else using (var b = new SolidBrush(accent)) g.FillPath(b, clip);
+    }
+
+    /// <summary>Two little glowing eyes that blink and glance towards the mouse.</summary>
+    void DrawEyes(Graphics g, float cx, float cy, Color c, bool blink, Point cursor)
+    {
+        float dx = Math.Clamp((cursor.X - (Left + cx)) / 300f, -1, 1) * 3 * s;
+        float dy = Math.Clamp((cursor.Y - (Top + cy)) / 300f, -1, 1) * 2 * s;
+        float ew = 6.5f * s, eh = blink ? 1.6f * s : 11 * s, gap = 9 * s;
+        foreach (var side in new[] { -1, 1 })
+        {
+            var er = new RectangleF(cx + side * gap - ew / 2 + dx, cy - eh / 2 + dy, ew, eh);
+            for (int i = 3; i >= 1; i--)
+                using (var glow = new SolidBrush(Color.FromArgb(28, c))) g.FillEllipse(glow, RectangleF.Inflate(er, i * 2 * s, i * 2 * s));
+            using var p = RoundRect(er, Math.Min(ew, eh) / 2);
+            using var b = new SolidBrush(c); g.FillPath(b, p);
+        }
+    }
+
+    void Btn(Graphics g, RectangleF r, string icon, int a, Action act)
+    {
+        var local = PointToClient(Cursor.Position);
+        bool hot = r.Contains(local);
+        using (var b = new SolidBrush(Color.FromArgb(hot ? a / 4 : a / 10, 255, 255, 255))) g.FillEllipse(b, r);
+        Icons.Draw(g, icon, RectangleF.Inflate(r, -7 * s, -7 * s), Color.FromArgb(a, 255, 255, 255));
+        hits.Add((r, act));
+    }
+
+    /// <summary>Flat along the top edge, rounded at the bottom, with small outward curves where it meets the edge.</summary>
+    static GraphicsPath NotchPath(RectangleF r, float rad)
+    {
+        var p = new GraphicsPath();
+        float e = Math.Min(rad * 0.6f, 8);
+        p.AddArc(r.X - 2 * e, r.Y, 2 * e, 2 * e, 270, 90);                          // left shoulder
+        p.AddArc(r.X, r.Bottom - rad * 2, rad * 2, rad * 2, 180, -90);              // bottom-left
+        p.AddArc(r.Right - rad * 2, r.Bottom - rad * 2, rad * 2, rad * 2, 90, -90); // bottom-right
+        p.AddArc(r.Right, r.Y, 2 * e, 2 * e, 180, 90);                              // right shoulder
+        p.CloseFigure();
+        return p;
+    }
+
+    void OnUp(object sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Right) { NotchMenu(e.Location); return; }
+        if (e.Button != MouseButtons.Left) return;
+        foreach (var (r, a) in hits.ToArray()) if (r.Contains(e.Location)) { a(); Render(true); return; }
+        // tell one click from a double click
+        if ((DateTime.Now - lastClick).TotalMilliseconds < SystemInformation.DoubleClickTime) { clickTimer.Stop(); lastClick = DateTime.MinValue; DoubleClick(); }
+        else { lastClick = DateTime.Now; clickTimer.Start(); }
+    }
+
+    void SingleClick()
+    {
+        if (App.Media.Current != null) App.ShowMusicMode();
+        else App.ToggleCenter();
+    }
+
+    void DoubleClick()
+    {
+        App.Settings.NotchEyes = !App.Settings.NotchEyes; App.Settings.Save();
+        nextBlink = DateTime.Now.AddMilliseconds(600);
+        Render(true);
+    }
+
+    void NotchMenu(Point at)
+    {
+        var m = MenuBuilder.NewMenu();
+        m.Items.Add("Music mode (Ctrl+Alt+M)", null, (_, _) => App.ShowMusicMode());
+        m.Items.Add(App.Settings.NotchEyes ? "Hide the eyes" : "Show the eyes (double-click)", null, (_, _) => DoubleClick());
+        m.Items.Add("Stella Center", null, (_, _) => App.ToggleCenter());
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("Hide the notch", null, (_, _) => { App.Settings.Notch = false; App.SettingsChanged(); });
+        m.Show(this, at);
+    }
+
+    protected override void Dispose(bool disposing) { if (disposing) { timer.Dispose(); clickTimer.Dispose(); art?.Dispose(); } base.Dispose(disposing); }
+}

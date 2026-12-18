@@ -32,6 +32,7 @@ public static class WinKey
     static bool winDown, used;
     static Control ui;
     public static event Action Pressed;
+    public static event Action StartCaught;
 
     public static void Start(Control uiThread)
     {
@@ -87,6 +88,40 @@ public static class WinKey
         }
         catch { }
         return CallNextHookEx(hook, code, w, l);
+    }
+
+    static IntPtr lastFg; static bool lastWasStart; static readonly System.Collections.Generic.Dictionary<uint, string> procNames = new();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+
+    /// <summary>Back-up plan, checked every 80 ms: the Windows taskbar is hidden, so if Start shows up anyway
+    /// it came from the Windows key. Close it and open Stella's drawer instead.</summary>
+    public static void CatchStart()
+    {
+        if (App.Settings?.WinKeyOpensDrawer != true) return;
+        IntPtr fg = GetForegroundWindow();
+        if (fg == lastFg) return;
+        lastFg = fg;
+        bool isStart = false;
+        try
+        {
+            GetWindowThreadProcessId(fg, out uint pid);
+            if (!procNames.TryGetValue(pid, out var name))
+            {
+                try { name = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { name = ""; }
+                if (procNames.Count > 300) procNames.Clear();
+                procNames[pid] = name;
+            }
+            isStart = name.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { }
+        if (isStart && !lastWasStart)
+        {
+            App.Mark("Start opened: closing it, opening the drawer");
+            Send(0x1B, false); Send(0x1B, true);   // Esc closes Start
+            StartCaught?.Invoke();
+        }
+        lastWasStart = isStart;
     }
 
     static void Send(ushort vk, bool up)

@@ -185,6 +185,8 @@ public class ShellWatcher : NativeWindow, IDisposable
             Native.RegisterHotKey(Handle, 1, MOD_ALT | MOD_CONTROL | MOD_NOREPEAT, 0x20);
         // Ctrl+Alt+S: ask Stella from anywhere
         Native.RegisterHotKey(Handle, 2, MOD_ALT | MOD_CONTROL | MOD_NOREPEAT, 0x53);
+        // Ctrl+Alt+M: full-screen music mode
+        Native.RegisterHotKey(Handle, 3, MOD_ALT | MOD_CONTROL | MOD_NOREPEAT, 0x4D);
     }
     protected override void WndProc(ref Message m)
     {
@@ -193,7 +195,7 @@ public class ShellWatcher : NativeWindow, IDisposable
         if (m.Msg == 0x001A && (long)m.WParam == 0x002F) WorkAreaChanged?.Invoke();
         base.WndProc(ref m);
     }
-    public void Dispose() { try { Native.UnregisterHotKey(Handle, 1); Native.UnregisterHotKey(Handle, 2); } catch { } DestroyHandle(); }
+    public void Dispose() { try { Native.UnregisterHotKey(Handle, 1); Native.UnregisterHotKey(Handle, 2); Native.UnregisterHotKey(Handle, 3); } catch { } DestroyHandle(); }
 }
 
 public static class Prompt

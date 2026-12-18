@@ -352,3 +352,124 @@ public static class Clocks
 
     public static void ResetStopwatch() { swRunning = false; swBank = TimeSpan.Zero; }
 }
+
+// ======================================================================
+//  How loud the speakers are right now (Windows' own peak meter, the one
+//  behind the volume flyout). Costs next to nothing to read.
+// ======================================================================
+public static class AudioMeter
+{
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator { }
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator
+    {
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int mask, out IntPtr devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+    }
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice
+    {
+        [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+    }
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float peak);
+    }
+
+    static IAudioMeterInformation meter;
+    static DateTime gotAt;
+
+    /// <summary>0..1, the loudest sample since the last call.</summary>
+    public static float Peak()
+    {
+        try
+        {
+            if (meter == null || (DateTime.Now - gotAt).TotalSeconds > 20)   // re-read now and then: the output device can change
+            {
+                gotAt = DateTime.Now;
+                var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (en.GetDefaultAudioEndpoint(0, 1, out var dev) != 0 || dev == null) return 0;
+                var iid = typeof(IAudioMeterInformation).GUID;
+                if (dev.Activate(ref iid, 23, IntPtr.Zero, out var o) != 0) return 0;
+                meter = o as IAudioMeterInformation;
+            }
+            if (meter == null || meter.GetPeakValue(out float p) != 0) return 0;
+            return Math.Clamp(p, 0, 1);
+        }
+        catch { meter = null; return 0; }
+    }
+}
+
+// ======================================================================
+//  Time-synced lyrics from LRCLIB (free, no account): https://lrclib.net
+// ======================================================================
+public static class Lyrics
+{
+    public class Line { public double Time; public string Text = ""; }
+    static readonly System.Net.Http.HttpClient http = MakeClient();
+    static readonly Dictionary<string, List<Line>> cache = new();
+
+    static System.Net.Http.HttpClient MakeClient()
+    {
+        var h = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+        h.DefaultRequestHeaders.UserAgent.ParseAdd("StellaUI/0.5 (https://github.com/ShahezCreates/stella-ui)");
+        return h;
+    }
+
+    /// <summary>Synced lines for a song, or null if none are known. Results are remembered for the session.</summary>
+    public static async Task<List<Line>> GetAsync(string title, string artist, double duration)
+    {
+        string key = $"{title}|{artist}".ToLowerInvariant();
+        lock (cache) if (cache.TryGetValue(key, out var hit)) return hit;
+        List<Line> result = null;
+        try
+        {
+            string q = $"track_name={Uri.EscapeDataString(title)}&artist_name={Uri.EscapeDataString(artist)}" + (duration > 0 ? $"&duration={(int)Math.Round(duration)}" : "");
+            result = await Fetch("https://lrclib.net/api/get?" + q, false);
+            if (result == null)
+            {
+                // looser search: titles like "Song - Remastered" or "Song (feat. X)"
+                string t = System.Text.RegularExpressions.Regex.Replace(title, @"\s*[\(\[].*?[\)\]]|\s+-\s+.*$", "").Trim();
+                result = await Fetch($"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(t)}&artist_name={Uri.EscapeDataString(artist)}", true);
+            }
+        }
+        catch { }
+        lock (cache) cache[key] = result;
+        return result;
+    }
+
+    static async Task<List<Line>> Fetch(string url, bool list)
+    {
+        try
+        {
+            var resp = await http.GetAsync(url);
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            if (list)
+            {
+                if (root.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+                foreach (var item in root.EnumerateArray())
+                    if (item.TryGetProperty("syncedLyrics", out var sl) && sl.ValueKind == System.Text.Json.JsonValueKind.String) return Parse(sl.GetString());
+                return null;
+            }
+            return root.TryGetProperty("syncedLyrics", out var s) && s.ValueKind == System.Text.Json.JsonValueKind.String ? Parse(s.GetString()) : null;
+        }
+        catch { return null; }
+    }
+
+    public static List<Line> Parse(string lrc)
+    {
+        var lines = new List<Line>();
+        if (string.IsNullOrWhiteSpace(lrc)) return null;
+        foreach (var raw in lrc.Split('\n'))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(raw, @"^\[(\d+):(\d+(?:\.\d+)?)\](.*)$");
+            if (!m.Success) continue;
+            double t = int.Parse(m.Groups[1].Value) * 60 + double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            lines.Add(new Line { Time = t, Text = m.Groups[3].Value.Trim() });
+        }
+        return lines.Count > 0 ? lines : null;
+    }
+}
