@@ -252,8 +252,8 @@ public static class App
         try
         {
             bool rebuilt = false;
-            if (bar == null || bar.IsDisposed) { LogError(new Exception("Top bar window was lost; recreating it.")); bar = new MenuBarWindow(); bar.FullscreenAppChanged += OnFullscreen; rebuilt = true; }
-            if (dock == null || dock.IsDisposed) { LogError(new Exception("Dock window was lost; recreating it.")); dock = new DockWindow(); dock.FullscreenAppChanged += OnFullscreen; rebuilt = true; }
+            if (bar == null || bar.IsDisposed) { LogLine("Top bar window was lost; recreating it."); bar = new MenuBarWindow(); bar.FullscreenAppChanged += OnFullscreen; rebuilt = true; }
+            if (dock == null || dock.IsDisposed) { LogLine("Dock window was lost; recreating it."); dock = new DockWindow(); dock.FullscreenAppChanged += OnFullscreen; rebuilt = true; }
             if (rebuilt) ApplyChrome();
         }
         catch (Exception ex) { LogError(ex); try { Taskbar.Restore(); } catch { } }
@@ -438,6 +438,11 @@ public static class App
     public static void Debug(string line)
     {
         try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? ".", "frost-debug.log"), $"{DateTime.Now:HH:mm:ss.fff} {line}\n"); } catch { }
+    }
+
+    public static void LogLine(string text)
+    {
+        try { System.IO.Directory.CreateDirectory(Settings.Folder); System.IO.File.AppendAllText(System.IO.Path.Combine(Settings.Folder, "errors.log"), $"{DateTime.Now:u} {text}\n"); } catch { }
     }
 
     public static void LogError(Exception ex)

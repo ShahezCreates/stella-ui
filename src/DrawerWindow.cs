@@ -47,7 +47,13 @@ public class DrawerWindow : Form
         MouseMove += (_, e) => { int h = HitApp(e.Location); if (h != hover) { hover = h; Invalidate(); } };
         MouseWheel += (_, e) => { scroll = Math.Max(0, scroll - e.Delta * 0.6f * s); ClampScroll(); Invalidate(); };
         MouseUp += OnClick;
-        Deactivate += (_, _) => { if (Visible && !closing) HideDrawer(); };
+        Deactivate += (_, _) =>
+        {
+            if (!Visible || closing) return;
+            // right after opening (Windows key, hotkey) focus can bounce once; take it back instead of closing
+            if ((DateTime.Now - openedAt).TotalMilliseconds < 900) { BeginInvoke(new Action(() => { if (Visible) { ForceForeground(Handle); box.Focus(); } })); return; }
+            HideDrawer();
+        };
         AppCatalog.Updated += () => { if (Visible) { Filter(); Invalidate(); } };
         Theme.Changed += () => { if (Visible) { Style(); Invalidate(); } };
     }

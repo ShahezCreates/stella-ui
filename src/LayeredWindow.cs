@@ -90,6 +90,8 @@ public class LayeredWindow : Form
 
     protected override void WndProc(ref Message m)
     {
+        // a "close" from anywhere else (Alt+F4, another app, Task Manager's end-task button) is ignored; Stella UI closes its own windows when it quits
+        if (m.Msg == 0x0010 /*WM_CLOSE*/ && !App.Quitting && GetType() != typeof(HelloWindow)) { m.Result = IntPtr.Zero; return; }
         if (appBarRegistered && m.Msg == appBarMsg)
         {
             switch (m.WParam.ToInt32())
