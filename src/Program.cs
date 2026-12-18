@@ -89,6 +89,7 @@ public static class App
     static Form owner;
     static readonly System.Windows.Forms.Timer housekeeping = new() { Interval = 3000 };
     static bool quitting;
+    public static bool Quitting => quitting;
 
     public static EventWaitHandle QuitSignal;
 
@@ -107,7 +108,7 @@ public static class App
         try { await Look.RefreshAsync(); } catch (Exception ex) { LogError(ex); }
 
         Theme.Watch(owner);
-        Theme.Changed += () => { bar.Relayout(); dock.Rebuild(); widget.Apply(); };
+        Theme.Changed += () => { if (!bar.IsDisposed) bar.Relayout(); if (!dock.IsDisposed) dock.Rebuild(); widget.Apply(); };
         CleanUpWebLeftovers();
         Media = new MediaService(owner);
         await Media.InitAsync();
@@ -184,7 +185,18 @@ public static class App
         trim.Start();
         _ = Task.Delay(20000).ContinueWith(_ => TrimMemory());
         SystemEvents.DisplaySettingsChanged += (_, _) => owner.BeginInvoke(new Action(Reload));
-        housekeeping.Tick += (_, _) => { Mark("housekeeping"); if (Settings.HideTaskbar && Settings.Dock) Taskbar.Reassert(); };
+        housekeeping.Tick += (_, _) =>
+        {
+            Mark("housekeeping");
+            EnsureChrome();
+            if (!ForegroundIsFullscreen()) { bar.ClearStaleFullscreen(); dock.ClearStaleFullscreen(); }
+            // never keep the Windows taskbar hidden unless our dock is really there
+            if (Settings.HideTaskbar && Settings.Dock)
+            {
+                if (dock != null && !dock.IsDisposed && dock.IsHandleCreated) Taskbar.Reassert();
+                else Taskbar.Restore();
+            }
+        };
         housekeeping.Start();
 
         ApplyChrome();
@@ -199,6 +211,39 @@ public static class App
             tray.ShowBalloonTip(8000, "Stella UI is running",
                 "Press the Windows key for your apps. Click the clock for Stella Center. Ctrl+Alt+S asks Stella.", ToolTipIcon.Info);
         }
+    }
+
+    /// <summary>If the bar or dock window was ever destroyed, build it again (and say so in errors.log).</summary>
+    static void EnsureChrome()
+    {
+        if (quitting) return;
+        try
+        {
+            bool rebuilt = false;
+            if (bar == null || bar.IsDisposed) { LogError(new Exception("Top bar window was lost; recreating it.")); bar = new MenuBarWindow(); bar.FullscreenAppChanged += OnFullscreen; rebuilt = true; }
+            if (dock == null || dock.IsDisposed) { LogError(new Exception("Dock window was lost; recreating it.")); dock = new DockWindow(); dock.FullscreenAppChanged += OnFullscreen; rebuilt = true; }
+            if (rebuilt) ApplyChrome();
+        }
+        catch (Exception ex) { LogError(ex); try { Taskbar.Restore(); } catch { } }
+    }
+
+    /// <summary>Is a real full-screen window (game, video, presentation) in front right now?</summary>
+    static bool ForegroundIsFullscreen()
+    {
+        try
+        {
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            string c = Native.ClassOf(fg);
+            if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd") return false;
+            Native.GetWindowThreadProcessId(fg, out uint pid);
+            if (pid == (uint)Environment.ProcessId) return false;
+            if (!Native.IsWindowVisible(fg) || Native.IsIconic(fg) || !Native.GetWindowRect(fg, out var r)) return false;
+            var b = Screen.FromHandle(fg).Bounds;
+            return r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom
+                && (Native.GetStyle(fg) & Native.WS_CAPTION) != Native.WS_CAPTION;
+        }
+        catch { return false; }
     }
 
     static Icon LoadAppIcon()

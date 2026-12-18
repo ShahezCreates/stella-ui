@@ -43,6 +43,10 @@ public class DockWindow : LayeredWindow
     Point winPos; Size winSize;
     string openSignature = "";
 
+    /// <summary>Windows sometimes says "a full-screen app opened" and never says it closed. If nothing
+    /// full-screen is actually in front, come back.</summary>
+    public void ClearStaleFullscreen() { if (hiddenForFullscreen) { hiddenForFullscreen = false; if (App.Settings.Dock) Show(); App.Mark("dock: stale full-screen cleared"); } }
+
     public DockWindow()
     {
         Text = "Stella UI Dock";

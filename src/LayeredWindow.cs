@@ -106,7 +106,12 @@ public class LayeredWindow : Form
         base.WndProc(ref m);
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e) { UnregisterAppBar(); base.OnFormClosing(e); }
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // Alt+F4 (or another app sending "close") must never take the bar or dock away; only Stella UI's own Quit closes them
+        if (!App.Quitting && e.CloseReason is CloseReason.UserClosing or CloseReason.None) { e.Cancel = true; App.Mark($"blocked a close of {Text} ({e.CloseReason})"); return; }
+        UnregisterAppBar(); base.OnFormClosing(e);
+    }
 
     // ---------- drawing helpers ----------
     public static GraphicsPath RoundRect(RectangleF r, float rad)

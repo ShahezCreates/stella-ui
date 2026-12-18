@@ -31,6 +31,8 @@ public class MenuBarWindow : LayeredWindow
     IntPtr targetApp; int hotBtn = -1;
     RectangleF closeRect, minRect, maxRect;
 
+    public void ClearStaleFullscreen() { if (hiddenForFullscreen) { hiddenForFullscreen = false; if (App.Settings.MenuBar) Show(); } }
+
     public MenuBarWindow()
     {
         Text = "Stella UI Menu Bar";
