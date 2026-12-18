@@ -29,6 +29,7 @@ static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         Application.ThreadException += (_, e) => App.LogError(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { App.LogError(e.ExceptionObject as Exception); App.EmergencyRestore(); };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => App.EmergencyRestore();   // the taskbar always comes back, however Stella UI ends
 
         // keep every "await" in startup on this UI thread (windows must be created on it)
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
