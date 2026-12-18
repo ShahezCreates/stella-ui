@@ -30,6 +30,8 @@ static class Program
         Application.ThreadException += (_, e) => App.LogError(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { App.LogError(e.ExceptionObject as Exception); App.EmergencyRestore(); };
 
+        // keep every "await" in startup on this UI thread (windows must be created on it)
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var ctx = new ApplicationContext();
         App.Start(ctx);
         Application.Run(ctx);
@@ -95,12 +97,12 @@ public static class App
         if (Settings.Scene == "weather") Settings.Scene = "dusk";   // live scenes became still pictures
         Theme.Load();
         if (Theme.Migrated || string.IsNullOrEmpty(Settings.ThemeName)) { Settings.ThemeName = Theme.Current.Auto ? "Auto" : Settings.ThemeName; Settings.Save(); }
-        try { await Look.RefreshAsync(); } catch (Exception ex) { LogError(ex); }
         Weather = new WeatherService();
 
         // hidden form: gives us a UI-thread handle for events that arrive on other threads
         owner = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Opacity = 0, Size = new Size(1, 1), StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
         _ = owner.Handle;
+        try { await Look.RefreshAsync(); } catch (Exception ex) { LogError(ex); }
 
         Theme.Watch(owner);
         Theme.Changed += () => { bar.Relayout(); dock.Rebuild(); widget.Apply(); };
