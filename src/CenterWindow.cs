@@ -15,7 +15,7 @@ namespace Frost;
 /// Drawn natively with one-colour line icons. It only redraws while open: once a second, or when you touch it.</summary>
 public class CenterWindow : LayeredWindow
 {
-    static readonly (string key, string label, string icon)[] Tabs =
+    internal static readonly (string key, string label, string icon)[] Tabs =
     {
         ("home", "Home", Icons.Home), ("ai", "AI", Icons.Star), ("clock", "Clock", Icons.Clock), ("settings", "Settings", Icons.Gear),
         ("volume", "Volume", Icons.Speaker), ("browser", "Browser", Icons.Globe), ("claude", "Claude", Icons.Chat),
@@ -70,6 +70,13 @@ public class CenterWindow : LayeredWindow
     }
 
     protected override bool ShowWithoutActivation => false;
+
+    /// <summary>Open on a tab, or switch to it if already open.</summary>
+    public async void OpenAt(string view)
+    {
+        if (Visible) { if (Tabs.Any(t => t.key == view)) { Switch(view); Render(); } return; }
+        await ShowPanel(view);
+    }
 
     public async void Toggle(string view = "home")
     {

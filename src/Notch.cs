@@ -119,7 +119,7 @@ public class NotchWindow : LayeredWindow
     {
         var b = Screen.PrimaryScreen.Bounds;
         s = DpiScaleAt(new Point(b.Left + b.Width / 2, b.Top + 5));
-        W = (int)(420 * s); H = (int)(118 * s);
+        W = (int)(420 * s); H = (int)(150 * s);
         Bounds = new Rectangle(b.Left + (b.Width - W) / 2, b.Top, W, H);
     }
 
@@ -139,7 +139,7 @@ public class NotchWindow : LayeredWindow
         var m = App.Media.Current;
         bool eyes = App.Settings.NotchEyes;
         float cw = 300 * s, ch = 30 * s;
-        float ow = 390 * s, oh = 104 * s;
+        float ow = 390 * s, oh = 138 * s;
         float k = (float)(1 - Math.Pow(1 - openK, 3));
         float w = cw + (ow - cw) * k, h = ch + (oh - ch) * k;
         return new RectangleF((W - w) / 2, 0, w, h);
@@ -252,7 +252,7 @@ public class NotchWindow : LayeredWindow
             if (openK > 0.55f)
             {
                 int a = (int)(255 * Math.Clamp((openK - 0.55f) / 0.45f, 0, 1));
-                var body = new RectangleF(r.X + 16 * s, r.Y + 32 * s, r.Width - 32 * s, r.Height - 40 * s);
+                var body = new RectangleF(r.X + 16 * s, r.Y + 32 * s, r.Width - 32 * s, 64 * s);
                 using var f1 = t.MakeFont(14 * s, FontStyle.Bold);
                 using var f2 = t.MakeFont(12 * s);
                 using var w1 = new SolidBrush(Color.FromArgb(a, t.TextColor));
@@ -287,6 +287,25 @@ public class NotchWindow : LayeredWindow
                     }
                     Btn(g, new RectangleF(body.Right - 64 * s, body.Y + 38 * s, 26 * s, 26 * s), Icons.Sliders, a, () => App.ToggleCenter());
                     Btn(g, new RectangleF(body.Right - 32 * s, body.Y + 38 * s, 26 * s, 26 * s), Icons.Grid, a, App.ToggleDrawer);
+                }
+                // the Center's tabs, one tap away even while music plays
+                {
+                    var tabs = CenterWindow.Tabs;
+                    float ty = body.Bottom + 6 * s, tw = body.Width / tabs.Length, th = 26 * s;
+                    using (var sep = new Pen(Color.FromArgb(a / 6, t.TextColor))) g.DrawLine(sep, body.X, ty - 3 * s, body.Right, ty - 3 * s);
+                    var local = PointToClient(Cursor.Position);
+                    using var ft = t.MakeFont(8.5f * s);
+                    for (int i = 0; i < tabs.Length; i++)
+                    {
+                        var (tkey, label, icon) = tabs[i];
+                        var cell = new RectangleF(body.X + i * tw, ty, tw, th);
+                        bool hot = cell.Contains(local);
+                        if (hot) using (var hb = new SolidBrush(Color.FromArgb(a / 7, t.TextColor))) using (var hp = RoundRect(RectangleF.Inflate(cell, -2 * s, 0), 7 * s)) g.FillPath(hb, hp);
+                        Icons.Draw(g, icon, new RectangleF(cell.X + 7 * s, cell.Y + 6 * s, 14 * s, 14 * s), Color.FromArgb(hot ? a : a * 200 / 255, t.TextColor));
+                        using (var lb = new SolidBrush(Color.FromArgb(hot ? a : a * 170 / 255, t.TextColor)))
+                            g.DrawString(label, ft, lb, new RectangleF(cell.X + 23 * s, cell.Y, cell.Width - 23 * s, th), new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.None });
+                        string k2 = tkey; hits.Add((cell, () => App.OpenCenter(k2)));
+                    }
                 }
             }
         }

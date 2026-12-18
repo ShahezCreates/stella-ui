@@ -52,6 +52,7 @@ public static class App
 
     public static DateTime CenterAskedAt;
     public static void ToggleCenter(string view = "home") { CenterAskedAt = DateTime.Now; center?.Toggle(view); }
+    public static void OpenCenter(string view) { CenterAskedAt = DateTime.Now; center?.OpenAt(view); }
     public static bool CenterOpen => center?.IsOpen == true;
     static DrawerWindow drawer;
     public static void ToggleDrawer() { center?.HidePanel(); drawer?.Toggle(); }

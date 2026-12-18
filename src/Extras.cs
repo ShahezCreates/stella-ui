@@ -375,6 +375,8 @@ public static class AudioMeter
     interface IAudioMeterInformation
     {
         [PreserveSig] int GetPeakValue(out float peak);
+        [PreserveSig] int GetMeteringChannelCount(out int count);
+        [PreserveSig] int GetChannelsPeakValues(int count, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] float[] peaks);
     }
 
     static IAudioMeterInformation meter;
@@ -398,6 +400,25 @@ public static class AudioMeter
             return Math.Clamp(p, 0, 1);
         }
         catch { meter = null; return 0; }
+    }
+
+    static float[] chan = new float[8];
+    /// <summary>Per-speaker loudness. Stereo gives left and right; with 5.1/7.1 output (e.g. spatial sound on)
+    /// the rear and side speakers come through too. Falls back to the mono peak.</summary>
+    public static (float left, float right, float rear) Channels()
+    {
+        float mono = Peak();
+        try
+        {
+            if (meter == null || meter.GetMeteringChannelCount(out int n) != 0 || n < 2) return (mono, mono, 0);
+            if (chan.Length < n) chan = new float[n];
+            if (meter.GetChannelsPeakValues(n, chan) != 0) return (mono, mono, 0);
+            float l = chan[0], r = chan[1], rear = 0;
+            if (n >= 6) rear = Math.Max(chan[4], chan[5]);
+            if (n >= 8) { l = Math.Max(l, chan[6] * 0.8f); r = Math.Max(r, chan[7] * 0.8f); rear = Math.Max(rear, Math.Max(chan[6], chan[7]) * 0.6f); }
+            return (Math.Clamp(l, 0, 1), Math.Clamp(r, 0, 1), Math.Clamp(rear, 0, 1));
+        }
+        catch { return (mono, mono, 0); }
     }
 }
 

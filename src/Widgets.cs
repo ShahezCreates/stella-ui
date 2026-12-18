@@ -23,7 +23,7 @@ public class DesktopWidget : LayeredWindow
     {
         Text = "Stella UI Widgets";
         TopMost = false;
-        timer.Tick += (_, _) => Render(false);
+        timer.Tick += (_, _) => { StayDown(); Render(false); };
         App.Weather.Updated += _ => Render(true);
         Theme.Changed += () => Render(true);
     }
@@ -46,13 +46,21 @@ public class DesktopWidget : LayeredWindow
         base.WndProc(ref m);
     }
 
+    /// <summary>Widgets belong on the desktop: if anything lifted them above an app, push them back under every window.</summary>
+    void StayDown()
+    {
+        if (!IsHandleCreated || !Visible) return;
+        if ((GetExStyle(Handle) & 0x8) != 0 /*WS_EX_TOPMOST*/) SetWindowPos(Handle, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(Handle, (IntPtr)1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200 /*NOOWNERZORDER*/);
+    }
+
     public void Apply()
     {
         bool want = App.Settings.DesktopWidget && Theme.Current.Widget;
         if (!want) { timer.Stop(); Hide(); return; }
         if (!IsHandleCreated) CreateHandle();
         Show();
-        SetWindowPos(Handle, (IntPtr)1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        StayDown();
         timer.Start();
         stats.Sample();
         Render(true);

@@ -19,7 +19,12 @@ if (Get-Process StellaUI -ErrorAction SilentlyContinue) {
     Get-Process StellaUI -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep 1
 }
-Copy-Item $new $cur -Force
+$copied = $false
+for ($i = 0; $i -lt 30 -and -not $copied; $i++) {
+    try { Copy-Item $new $cur -Force -ErrorAction Stop; $copied = $true }
+    catch { Get-Process StellaUI -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500 }
+}
+if (-not $copied) { throw "StellaUI.exe is still in use; close it and run the update again." }
 Copy-Item (Join-Path $repo "README.txt") $Install -Force
 Unblock-File $cur
 Start-Process $cur
