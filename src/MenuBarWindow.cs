@@ -80,7 +80,7 @@ public class MenuBarWindow : LayeredWindow
             if (!atEdge) edgeSince = DateTime.MaxValue; else if (edgeSince == DateTime.MaxValue) edgeSince = now;
             bool dwell = atEdge && (now - edgeSince).TotalMilliseconds >= 250;
             bool overBar = barShown && b.Contains(cursor) && cursor.Y < b.Top + height + 6 * s;
-            want = !covered || dwell || overBar || menuOpen || App.CenterOpen;
+            want = !covered || dwell || overBar || menuOpen || App.CenterOpen || (now - App.CenterAskedAt).TotalMilliseconds < 1500;
         }
         if (want) { lastWanted = now; if (!barShown) Slide(true); }
         else if (barShown && (now - lastWanted).TotalMilliseconds > 450) Slide(false);
@@ -151,6 +151,7 @@ public class MenuBarWindow : LayeredWindow
             }
             catch { }
             name = string.IsNullOrWhiteSpace(name) ? TitleOf(fg) : name.Trim();
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
             if (name.Length > 40) name = name[..40] + "…";
             if (appNames.Count > 200) appNames.Clear();
             appNames[pid] = name;

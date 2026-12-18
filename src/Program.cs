@@ -50,7 +50,8 @@ public static class App
     static readonly System.Windows.Forms.Timer edgeTimer = new() { Interval = 80 };
     static DateTime edgeSince = DateTime.MaxValue;
 
-    public static void ToggleCenter(string view = "home") => center?.Toggle(view);
+    public static DateTime CenterAskedAt;
+    public static void ToggleCenter(string view = "home") { CenterAskedAt = DateTime.Now; center?.Toggle(view); }
     public static bool CenterOpen => center?.IsOpen == true;
     static DrawerWindow drawer;
     public static void ToggleDrawer() { center?.HidePanel(); drawer?.Toggle(); }

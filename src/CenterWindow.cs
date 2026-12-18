@@ -28,7 +28,7 @@ public class CenterWindow : LayeredWindow
     readonly List<(RectangleF r, Action<float> set)> sliders = new();
     int dragSlider = -1, hotHit = -1;
     Bitmap glass, art; string artFor;
-    float s = 1; int targetY; DateTime animStart, lastHidden;
+    float s = 1; int targetY; DateTime animStart, lastHidden, shownAt;
     bool closing, animIn;
     PointF mouse = new(-1, -1);
     string tab = "home";
@@ -57,7 +57,13 @@ public class CenterWindow : LayeredWindow
         KeyPreview = true;
         KeyDown += OnKeyDown;
         KeyPress += OnKeyPress;
-        Deactivate += (_, _) => { if (Visible && !closing) HidePanel(); };
+        Deactivate += (_, _) =>
+        {
+            if (!Visible || closing) return;
+            // right after opening, focus can bounce for a moment; don't treat that as "clicked away"
+            if ((DateTime.Now - shownAt).TotalMilliseconds < 700) { BeginInvoke(new Action(() => { if (Visible) { ForceForeground(Handle); } })); return; }
+            HidePanel();
+        };
         App.Media.Changed += () => { if (Visible) Render(); };
         Theme.Changed += () => { if (Visible) Render(); };
         Clocks.TimerDone += () => { if (Visible) Render(); };
@@ -87,7 +93,8 @@ public class CenterWindow : LayeredWindow
         Bounds = new Rectangle(left, Theme.Current.Animations ? top - (int)(12 * s) : top, w, h);
         closing = false;
         stats.Sample(); GpuSampler.Sample();
-        await RefreshState(true);
+        // show straight away with what we know; the slower readings (radios, brightness) fill in a moment later
+        shownAt = DateTime.Now;
         Render();
         Show();
         ForceForeground(Handle);
@@ -95,6 +102,7 @@ public class CenterWindow : LayeredWindow
         if (Theme.Current.Animations) { animIn = true; animStart = DateTime.Now; anim.Start(); }
         stateTimer.Start();
         OnTabShown();
+        await RefreshState(true);
     }
 
     public void HidePanel()

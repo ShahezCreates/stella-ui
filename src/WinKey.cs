@@ -25,6 +25,7 @@ public static class WinKey
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
 
+    static readonly IntPtr Magic = (IntPtr)0x5745_4C4C;
     static Proc proc;              // kept alive so the GC doesn't collect the callback
     static IntPtr hook;
     static uint threadId;
@@ -60,7 +61,7 @@ public static class WinKey
             if (code >= 0 && App.Settings?.WinKeyOpensDrawer == true)
             {
                 var k = Marshal.PtrToStructure<KBD>(l);
-                bool injected = (k.flags & 0x10) != 0;
+                bool injected = (k.flags & 0x10) != 0 && k.extra == Magic;   // skip only the keys we send ourselves
                 int msg = w.ToInt32();
                 bool down = msg == 0x100 || msg == 0x104, up = msg == 0x101 || msg == 0x105;
                 bool isWin = k.vk == 0x5B || k.vk == 0x5C;
@@ -92,7 +93,7 @@ public static class WinKey
     {
         var i = new INPUT[1];
         i[0].type = 1; /*INPUT_KEYBOARD*/
-        i[0].ki = new KEYBDINPUT { wVk = vk, dwFlags = (up ? 2u : 0u) | (vk == 0x5B || vk == 0x5C ? 1u : 0u) };
+        i[0].ki = new KEYBDINPUT { extra = Magic, wVk = vk, dwFlags = (up ? 2u : 0u) | (vk == 0x5B || vk == 0x5C ? 1u : 0u) };
         SendInput(1, i, Marshal.SizeOf<INPUT>());
     }
 }
