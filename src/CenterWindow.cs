@@ -85,7 +85,7 @@ public class CenterWindow : LayeredWindow
         var scr = Screen.PrimaryScreen.Bounds;
         s = DpiScaleAt(new Point(scr.Left + scr.Width / 2, scr.Top + 10));
         int w = (int)(780 * s), h = (int)(510 * s);
-        int top = scr.Top + (App.Settings.MenuBar ? (int)(Theme.Current.BarHeight * s) : 0) + (int)(8 * s);
+        int top = scr.Top + (App.Settings.MenuBar ? (int)(Theme.Current.BarHeight * s) : App.Settings.Notch ? (int)(30 * s) : 0) + (int)(8 * s);
         int left = scr.Left + (scr.Width - w) / 2;
         glass?.Dispose(); glass = CaptureBlurred(new Rectangle(left, top, w, h));
         if (!IsHandleCreated) CreateHandle();

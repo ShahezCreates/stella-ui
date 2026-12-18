@@ -138,7 +138,7 @@ public class NotchWindow : LayeredWindow
     {
         var m = App.Media.Current;
         bool eyes = App.Settings.NotchEyes;
-        float cw = (m != null ? 200 : eyes ? 150 : 120) * s, ch = 30 * s;
+        float cw = 300 * s, ch = 30 * s;
         float ow = 390 * s, oh = 104 * s;
         float k = (float)(1 - Math.Pow(1 - openK, 3));
         float w = cw + (ow - cw) * k, h = ch + (oh - ch) * k;
@@ -175,7 +175,7 @@ public class NotchWindow : LayeredWindow
         if (eyes && now > nextBlink) { blinkUntil = now.AddMilliseconds(130); nextBlink = now.AddSeconds(2.5 + new Random().NextDouble() * 4); }
         bool blink = now < blinkUntil;
         var cur = Cursor.Position;
-        string key = $"{openK:0.00}|{(int)(level * 20)}|{m?.title}|{m?.playing}|{now:HHmm}|{blink}|{(eyes ? cur.X / 40 + "," + cur.Y / 40 : "")}|{t.AccentColor.ToArgb()}";
+        string key = $"{openK:0.00}|{(int)(level * 20)}|{m?.title}|{m?.playing}|{now:HHmm}|{blink}|{(eyes ? cur.X / 40 + "," + cur.Y / 40 : "")}|{t.AccentColor.ToArgb()}|{(int)(SystemInformation.PowerStatus.BatteryLifePercent * 100)}|{SystemInformation.PowerStatus.PowerLineStatus}|{App.Weather.Current?.temp}|{t.IsLight}";
         if (!force && key == lastKey) return;
         lastKey = key;
         hits.Clear();
@@ -188,19 +188,53 @@ public class NotchWindow : LayeredWindow
             var r = Shape();
             using (var path = NotchPath(r, Math.Min(r.Height * 0.45f, (14 + 10 * openK) * s)))
             {
-                using (var b = new SolidBrush(Color.FromArgb(250, 4, 4, 6))) g.FillPath(b, path);
-                using var pen = new Pen(Color.FromArgb(28, 255, 255, 255), 1); g.DrawPath(pen, path);
+                // the same frosted glass as the dock and widgets
+                var onScreen = new Rectangle(Left + (int)r.X, Top + (int)r.Y, (int)r.Width, (int)r.Height);
+                bool glass = Look.DrawGlass(g, r, onScreen, path);
+                var tint = t.BarColor;
+                using (var b = new SolidBrush(Color.FromArgb(glass ? Math.Min(235, tint.A + 50) : 240, tint))) g.FillPath(b, path);
+                using var pen = new Pen(t.IsLight ? Color.FromArgb(150, 255, 255, 255) : Color.FromArgb(40, 255, 255, 255), 1); g.DrawPath(pen, path);
             }
             var accent = AccentOf(m, t);
             float cy = 15 * s;
 
             // ---- compact row (always drawn; the open view adds below it) ----
+            using var fsm = t.MakeFont(12.5f * s, FontStyle.Bold);
+            using var txt = new SolidBrush(t.TextColor);
+            var vc = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+            // right: battery and the time
+            {
+                string clock = now.ToString("h:mm");
+                var csz = g.MeasureString(clock, fsm);
+                float x = r.Right - 16 * s - csz.Width;
+                g.DrawString(clock, fsm, txt, new RectangleF(x, 0, csz.Width + 4 * s, 30 * s), vc);
+                var power = SystemInformation.PowerStatus;
+                if (power.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery && power.BatteryChargeStatus != BatteryChargeStatus.Unknown)
+                {
+                    int pct = (int)Math.Round(power.BatteryLifePercent * 100);
+                    float bw = 20 * s, bh = 10 * s; x -= bw + 12 * s;
+                    var br = new RectangleF(x, cy - bh / 2, bw, bh);
+                    using (var bp = new Pen(Color.FromArgb(200, t.TextColor), Math.Max(1, s))) using (var path = RoundRect(br, 2.5f * s)) g.DrawPath(bp, path);
+                    var fc = power.PowerLineStatus == PowerLineStatus.Online ? Color.FromArgb(240, 90, 200, 120) : pct <= 20 ? Color.FromArgb(240, 240, 80, 70) : Color.FromArgb(230, t.TextColor);
+                    using (var fb = new SolidBrush(fc)) g.FillRectangle(fb, br.X + 2 * s, br.Y + 2 * s, (br.Width - 4 * s) * Math.Clamp(pct / 100f, 0.06f, 1), br.Height - 4 * s);
+                }
+            }
+            if (m == null)
+            {
+                // left: weather
+                var w = App.Weather.Current;
+                if (w != null)
+                {
+                    MenuBarWindow.DrawWeatherGlyph(g, w.Category, w.isDay, new RectangleF(r.X + 16 * s, cy - 8 * s, 16 * s, 16 * s));
+                    g.DrawString($"{WeatherInfo.R(w.temp)}°", fsm, txt, new RectangleF(r.X + 36 * s, 0, 60 * s, 30 * s), vc);
+                }
+            }
             if (m != null)
             {
-                var ar = new RectangleF(r.X + 12 * s, cy - 9 * s, 18 * s, 18 * s);
+                var ar = new RectangleF(r.X + 14 * s, cy - 9 * s, 18 * s, 18 * s);
                 DrawArt(g, m, ar, 5 * s, accent);
                 // four bars that follow the real loudness
-                float bx = r.Right - 40 * s;
+                float bx = ar.Right + 8 * s;
                 using var bb = new SolidBrush(accent);
                 for (int i = 0; i < 4; i++)
                 {
@@ -211,8 +245,8 @@ public class NotchWindow : LayeredWindow
                 }
             }
             if (eyes) DrawEyes(g, r.X + r.Width / 2, cy, accent, blink, cur);
-            else if (m == null && openK < 0.3f)
-                using (var dot = new SolidBrush(Color.FromArgb(60, 255, 255, 255))) g.FillEllipse(dot, r.X + r.Width / 2 - 3 * s, cy - 3 * s, 6 * s, 6 * s);
+            else if (openK < 0.3f)
+                using (var dot = new SolidBrush(Color.FromArgb(70, t.TextColor))) g.FillEllipse(dot, r.X + r.Width / 2 - 3 * s, cy - 3 * s, 6 * s, 6 * s);
 
             // ---- open view ----
             if (openK > 0.55f)
@@ -221,8 +255,8 @@ public class NotchWindow : LayeredWindow
                 var body = new RectangleF(r.X + 16 * s, r.Y + 32 * s, r.Width - 32 * s, r.Height - 40 * s);
                 using var f1 = t.MakeFont(14 * s, FontStyle.Bold);
                 using var f2 = t.MakeFont(12 * s);
-                using var w1 = new SolidBrush(Color.FromArgb(a, 255, 255, 255));
-                using var w2 = new SolidBrush(Color.FromArgb(a * 160 / 255, 255, 255, 255));
+                using var w1 = new SolidBrush(Color.FromArgb(a, t.TextColor));
+                using var w2 = new SolidBrush(Color.FromArgb(a * 160 / 255, t.TextColor));
                 var nowrap = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
                 if (m != null)
                 {
@@ -232,7 +266,7 @@ public class NotchWindow : LayeredWindow
                     g.DrawString(m.title, f1, w1, new RectangleF(tx, body.Y + 8 * s, tw, 20 * s), nowrap);
                     g.DrawString(m.artist, f2, w2, new RectangleF(tx, body.Y + 28 * s, tw, 18 * s), nowrap);
                     float py = body.Y + 52 * s;
-                    using (var pb = new SolidBrush(Color.FromArgb(a / 4, 255, 255, 255))) g.FillRectangle(pb, tx, py, tw, 3 * s);
+                    using (var pb = new SolidBrush(Color.FromArgb(a / 4, t.TextColor))) g.FillRectangle(pb, tx, py, tw, 3 * s);
                     if (m.duration > 0) using (var pb = new SolidBrush(Color.FromArgb(a, accent))) g.FillRectangle(pb, tx, py, (float)(tw * Math.Clamp(m.LivePosition / m.duration, 0, 1)), 3 * s);
                     float bx = body.Right - 112 * s, by = body.Y + 18 * s;
                     Btn(g, new RectangleF(bx, by, 26 * s, 26 * s), Icons.Prev, a, () => App.Media.Command("prev"));
@@ -297,8 +331,9 @@ public class NotchWindow : LayeredWindow
     {
         var local = PointToClient(Cursor.Position);
         bool hot = r.Contains(local);
-        using (var b = new SolidBrush(Color.FromArgb(hot ? a / 4 : a / 10, 255, 255, 255))) g.FillEllipse(b, r);
-        Icons.Draw(g, icon, RectangleF.Inflate(r, -7 * s, -7 * s), Color.FromArgb(a, 255, 255, 255));
+        var tc = Theme.Current.TextColor;
+        using (var b = new SolidBrush(Color.FromArgb(hot ? a / 4 : a / 10, tc))) g.FillEllipse(b, r);
+        Icons.Draw(g, icon, RectangleF.Inflate(r, -7 * s, -7 * s), Color.FromArgb(a, tc));
         hits.Add((r, act));
     }
 
@@ -340,12 +375,8 @@ public class NotchWindow : LayeredWindow
 
     void NotchMenu(Point at)
     {
-        var m = MenuBuilder.NewMenu();
-        m.Items.Add("Music mode (Ctrl+Alt+M)", null, (_, _) => App.ShowMusicMode());
-        m.Items.Add(App.Settings.NotchEyes ? "Hide the eyes" : "Show the eyes (double-click)", null, (_, _) => DoubleClick());
-        m.Items.Add("Stella Center", null, (_, _) => App.ToggleCenter());
-        m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Hide the notch", null, (_, _) => { App.Settings.Notch = false; App.SettingsChanged(); });
+        // One menu, the same glass Stella menu the sparkle on the old top bar opened.
+        var m = MenuBuilder.BuildMainMenu();
         m.Show(this, at);
     }
 

@@ -125,6 +125,8 @@ public static class App
         Settings = Settings.Load();
         if (Settings.Scene == "weather") Settings.Scene = "dusk";   // live scenes became still pictures
         Theme.Load();
+        // the notch takes over from the full-width top bar (once; the bar can still be switched back on in the menu)
+        if (!Settings.NotchReplacesBar) { Settings.NotchReplacesBar = true; Settings.MenuBar = false; Settings.Notch = true; Settings.Save(); }
         if (Theme.Migrated || string.IsNullOrEmpty(Settings.ThemeName)) { Settings.ThemeName = Theme.Current.Auto ? "Auto" : Settings.ThemeName; Settings.Save(); }
         Weather = new WeatherService();
 

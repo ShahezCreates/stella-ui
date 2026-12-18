@@ -8,54 +8,110 @@ namespace Frost;
 /// <summary>The Frost menu, shared by the tray icon and the menu bar's snowflake.</summary>
 public static class MenuBuilder
 {
-    class DarkColors : ProfessionalColorTable
+    /// <summary>Colours taken from the live theme, so the menu matches the notch, dock and Center glass.</summary>
+    class GlassColors : ProfessionalColorTable
     {
-        static readonly Color Bg = Color.FromArgb(32, 34, 44), Hi = Color.FromArgb(62, 92, 160), Border = Color.FromArgb(70, 74, 90);
+        internal static Color Bg { get { var p = Theme.Current.PanelColor; var bgc = Theme.Current.IsLight ? Color.FromArgb(250, 250, 253) : Color.FromArgb(18, 19, 26); return Look.Mix(bgc, Color.FromArgb(255, p.R, p.G, p.B), 0.55f); } }
+        internal static Color Hi => Look.Mix(Bg, Theme.Current.AccentColor, Theme.Current.IsLight ? 0.22f : 0.38f);
+        internal static Color Line => Look.Mix(Bg, Theme.Current.IsLight ? Color.Black : Color.White, 0.12f);
         public override Color ToolStripDropDownBackground => Bg;
         public override Color ImageMarginGradientBegin => Bg;
         public override Color ImageMarginGradientMiddle => Bg;
         public override Color ImageMarginGradientEnd => Bg;
-        public override Color MenuBorder => Border;
+        public override Color MenuBorder => Line;
         public override Color MenuItemBorder => Hi;
         public override Color MenuItemSelected => Hi;
         public override Color MenuItemSelectedGradientBegin => Hi;
         public override Color MenuItemSelectedGradientEnd => Hi;
-        public override Color SeparatorDark => Border;
+        public override Color SeparatorDark => Line;
         public override Color SeparatorLight => Bg;
-        public override Color CheckBackground => Color.FromArgb(50, 70, 120);
-        public override Color CheckSelectedBackground => Color.FromArgb(70, 100, 170);
-        public override Color CheckPressedBackground => Color.FromArgb(70, 100, 170);
     }
 
-    class DarkRenderer : ToolStripProfessionalRenderer
+    static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float rad)
     {
-        public DarkRenderer() : base(new DarkColors()) { RoundedEdges = true; }
+        var gp = new System.Drawing.Drawing2D.GraphicsPath(); float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+        gp.AddArc(r.X, r.Y, d, d, 180, 90); gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90); gp.CloseFigure(); return gp;
+    }
+
+    /// <summary>Glass-style menu: rounded highlight, switches instead of tick boxes, dots for "pick one" lists.</summary>
+    class GlassRenderer : ToolStripProfessionalRenderer
+    {
+        public GlassRenderer() : base(new GlassColors()) { RoundedEdges = false; }
+        static Color Ink => Theme.Current.TextColor;
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using var b = new SolidBrush(GlassColors.Bg); e.Graphics.FillRectangle(b, e.AffectedBounds);
+        }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            // Windows 11 rounds the popup itself and draws its own hairline; on Windows 10 draw a soft line.
+            if (Environment.OSVersion.Version.Build >= 22000) return;
+            using var p = new Pen(GlassColors.Line); var r = e.AffectedBounds; r.Width--; r.Height--; e.Graphics.DrawRectangle(p, r);
+        }
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled) return;
+            var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var r = new RectangleF(5, 1, e.Item.Width - 10, e.Item.Height - 2);
+            using var gp = Round(r, 6); using var b = new SolidBrush(GlassColors.Hi); g.FillPath(b, gp);
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2; using var p = new Pen(GlassColors.Line);
+            e.Graphics.DrawLine(p, 14, y, e.Item.Width - 14, y);
+        }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = e.Item.Enabled ? Color.FromArgb(240, 242, 248) : Color.FromArgb(140, 146, 160);
+            var t = Ink; e.TextColor = e.Item.Enabled ? t : Color.FromArgb(150, t.R, t.G, t.B);
+            if (e.Item is ToolStripMenuItem { CheckOnClick: true })
+            {   // leave room on the right for the switch
+                var r = e.TextRectangle; e.TextRectangle = new Rectangle(r.X, r.Y, Math.Max(10, r.Width), r.Height);
+            }
             base.OnRenderItemText(e);
         }
-        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) { e.ArrowColor = Color.FromArgb(220, 224, 235); base.OnRenderArrow(e); }
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) { e.ArrowColor = Color.FromArgb(170, Ink.R, Ink.G, Ink.B); base.OnRenderArrow(e); }
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
-            var r = e.ImageRectangle; r.Inflate(-2, -2);
-            using var b = new SolidBrush(Color.FromArgb(70, 100, 170)); e.Graphics.FillRectangle(b, r);
-            using var p = new Pen(Color.White, 2);
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            e.Graphics.DrawLines(p, new[] { new Point(r.Left + 3, r.Top + r.Height / 2), new Point(r.Left + r.Width / 2 - 1, r.Bottom - 4), new Point(r.Right - 3, r.Top + 3) });
+            if (e.Item is ToolStripMenuItem { CheckOnClick: true }) return; // switches are drawn in Paint
+            var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var c = e.ImageRectangle; float d = 7;
+            using var b = new SolidBrush(Theme.Current.AccentColor);
+            g.FillEllipse(b, c.X + c.Width / 2f - d / 2, c.Y + c.Height / 2f - d / 2, d, d);
         }
+    }
+
+    /// <summary>Draws an on/off switch at the right end of a setting row.</summary>
+    static void DrawSwitch(object? sender, PaintEventArgs e)
+    {
+        if (sender is not ToolStripMenuItem it) return;
+        var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float h = 16, w = 28, x = it.Width - w - 14, y = (it.Height - h) / 2f;
+        var on = it.Checked; var t = Theme.Current;
+        var track = on ? t.AccentColor : t.Ink(t.IsLight ? 40 : 60);
+        using (var gp = Round(new RectangleF(x, y, w, h), h / 2)) using (var b = new SolidBrush(track)) g.FillPath(b, gp);
+        float k = h - 4, kx = on ? x + w - k - 2 : x + 2;
+        using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, kx, y + 2, k, k);
+    }
+
+    static void Rounded(ToolStripDropDown d)
+    {
+        d.Opening += (_, _) => { try { int v = 2; Native.DwmSetWindowAttribute(d.Handle, 33, ref v, 4); } catch { } };
     }
 
     public static ContextMenuStrip NewMenu()
     {
-        var m = new ContextMenuStrip { Renderer = new DarkRenderer(), ShowImageMargin = false, ShowCheckMargin = true, Font = new Font("Segoe UI", 9.75f) };
+        var m = new ContextMenuStrip { Renderer = new GlassRenderer(), ShowImageMargin = false, ShowCheckMargin = true, Font = new Font("Segoe UI", 9.75f), Padding = new Padding(0, 6, 0, 6) };
+        Rounded(m);
         m.Closed += (_, _) => m.BeginInvoke(new Action(m.Dispose));
         return m;
     }
 
     static ToolStripMenuItem Check(string text, bool on, Action<bool> set)
     {
-        var i = new ToolStripMenuItem(text) { Checked = on, CheckOnClick = true };
+        var i = new ToolStripMenuItem(text + "            ") { Checked = on, CheckOnClick = true };
+        i.Paint += DrawSwitch;
         i.Click += (_, _) => set(i.Checked);
         return i;
     }
@@ -64,7 +120,7 @@ public static class MenuBuilder
     {
         var s = App.Settings;
         var m = NewMenu();
-        var title = new ToolStripMenuItem("Stella UI") { Enabled = false, Font = new Font("Segoe UI", 9.75f, FontStyle.Bold) };
+        var title = new ToolStripMenuItem("Stella UI") { Enabled = false, Font = new Font("Segoe UI Semibold", 10.5f) };
         m.Items.Add(title);
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Open Stella Center", null, (_, _) => App.ToggleCenter());
@@ -72,13 +128,13 @@ public static class MenuBuilder
         m.Items.Add("All apps (Windows key)", null, (_, _) => App.ToggleDrawer());
         m.Items.Add("Music mode (Ctrl+Alt+M)", null, (_, _) => App.ShowMusicMode());
 
-        ToolStripMenuItem Sub(string label)
+        ToolStripMenuItem Sub(string label, ToolStripItemCollection? into = null)
         {
             var it = new ToolStripMenuItem(label);
-            it.DropDown.Renderer = m.Renderer;
-            ((ToolStripDropDownMenu)it.DropDown).ShowImageMargin = false;
-            ((ToolStripDropDownMenu)it.DropDown).ShowCheckMargin = true;
-            m.Items.Add(it);
+            var dd = (ToolStripDropDownMenu)it.DropDown;
+            dd.Renderer = m.Renderer; dd.ShowImageMargin = false; dd.ShowCheckMargin = true; dd.Padding = new Padding(0, 6, 0, 6);
+            dd.Font = m.Font; Rounded(dd);
+            (into ?? m.Items).Add(it);
             return it;
         }
         var wall = Sub("Wallpaper");
@@ -98,30 +154,38 @@ public static class MenuBuilder
         }
         theme.DropDownItems.Add(new ToolStripSeparator());
         theme.DropDownItems.Add("Edit theme file…  (colours, sizes, layout)", null, (_, _) => Theme.OpenInEditor());
+        theme.DropDownItems.Add(Check("Dark mode for Windows and apps", DarkMode.IsDark(), v => { try { DarkMode.Set(v); } catch (Exception ex) { App.LogError(ex); } }));
         m.Items.Add(new ToolStripSeparator());
 
-        m.Items.Add(Check("Notch at the top", s.Notch, v => { s.Notch = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Say hello when Stella UI starts", s.HelloOnStart, v => { s.HelloOnStart = v; App.Settings.Save(); }));
-        m.Items.Add(Check("Desktop widgets", s.DesktopWidget, v => { s.DesktopWidget = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Windows key opens your apps", s.WinKeyOpensDrawer, v => { s.WinKeyOpensDrawer = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Hide the top bar while using an app", s.BarAutoHide, v => { s.BarAutoHide = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Menu bar", s.MenuBar, v => { s.MenuBar = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Dock", s.Dock, v => { s.Dock = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Hide the Windows taskbar", s.HideTaskbar, v => { s.HideTaskbar = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Open Stella Center from the top edge", s.CenterOnTopEdge, v => { s.CenterOnTopEdge = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Now-playing pill over full-screen apps", s.NowPlayingPill, v => { s.NowPlayingPill = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Hide the dock when a window covers it", s.DockAutoHide, v => { s.DockAutoHide = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Island in the middle of the top bar", s.Island, v => { s.Island = v; App.SettingsChanged(); }));
-        m.Items.Add(Check("Dark mode for Windows and apps", DarkMode.IsDark(), v => { try { DarkMode.Set(v); } catch (Exception ex) { App.LogError(ex); } }));
-        m.Items.Add(new ToolStripSeparator());
-        m.Items.Add(Check("Temperatures in °F", s.Fahrenheit, v => { s.Fahrenheit = v; App.SettingsChanged(); _ = App.Weather.RefreshAsync(); }));
-        m.Items.Add("Set weather location…", null, (_, _) => App.AskLocation());
-        m.Items.Add(Check("On/off button on the desktop", DesktopButton.Exists, v => { try { if (v) DesktopButton.Create(); else DesktopButton.Remove(); } catch (Exception ex) { App.LogError(ex); } }));
-        m.Items.Add(Check("Start Stella UI with Windows", Startup.IsEnabled, v => Startup.Set(v)));
-        m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Windows Settings", null, (_, _) => Open("ms-settings:"));
-        m.Items.Add("Task Manager", null, (_, _) => Open("taskmgr.exe"));
-        m.Items.Add("Lock screen", null, (_, _) => Native.LockWorkStation());
+        var top = Sub("Notch and top of screen");
+        top.DropDownItems.Add(Check("Notch at the top", s.Notch, v => { s.Notch = v; App.SettingsChanged(); }));
+        top.DropDownItems.Add(Check("Eyes on the notch (double-click)", s.NotchEyes, v => { s.NotchEyes = v; s.Save(); App.SettingsChanged(); }));
+        top.DropDownItems.Add(Check("Say hello when Stella UI starts", s.HelloOnStart, v => { s.HelloOnStart = v; App.Settings.Save(); }));
+        top.DropDownItems.Add(Check("Open Stella Center from the top edge", s.CenterOnTopEdge, v => { s.CenterOnTopEdge = v; App.SettingsChanged(); }));
+        top.DropDownItems.Add(Check("Now-playing pill over full-screen apps", s.NowPlayingPill, v => { s.NowPlayingPill = v; App.SettingsChanged(); }));
+        top.DropDownItems.Add(new ToolStripSeparator());
+        top.DropDownItems.Add(Check("Old top bar (instead of the notch)", s.MenuBar, v => { s.MenuBar = v; App.SettingsChanged(); }));
+        top.DropDownItems.Add(Check("Hide the top bar while using an app", s.BarAutoHide, v => { s.BarAutoHide = v; App.SettingsChanged(); }));
+        top.DropDownItems.Add(Check("Island in the middle of the top bar", s.Island, v => { s.Island = v; App.SettingsChanged(); }));
+
+        var dock = Sub("Dock and taskbar");
+        dock.DropDownItems.Add(Check("Dock", s.Dock, v => { s.Dock = v; App.SettingsChanged(); }));
+        dock.DropDownItems.Add(Check("Hide the dock when a window covers it", s.DockAutoHide, v => { s.DockAutoHide = v; App.SettingsChanged(); }));
+        dock.DropDownItems.Add(Check("Hide the Windows taskbar", s.HideTaskbar, v => { s.HideTaskbar = v; App.SettingsChanged(); }));
+        dock.DropDownItems.Add(Check("Windows key opens your apps", s.WinKeyOpensDrawer, v => { s.WinKeyOpensDrawer = v; App.SettingsChanged(); }));
+
+        var desk = Sub("Desktop and weather");
+        desk.DropDownItems.Add(Check("Desktop widgets", s.DesktopWidget, v => { s.DesktopWidget = v; App.SettingsChanged(); }));
+        desk.DropDownItems.Add(Check("On/off button on the desktop", DesktopButton.Exists, v => { try { if (v) DesktopButton.Create(); else DesktopButton.Remove(); } catch (Exception ex) { App.LogError(ex); } }));
+        desk.DropDownItems.Add(Check("Start Stella UI with Windows", Startup.IsEnabled, v => Startup.Set(v)));
+        desk.DropDownItems.Add(new ToolStripSeparator());
+        desk.DropDownItems.Add(Check("Temperatures in °F", s.Fahrenheit, v => { s.Fahrenheit = v; App.SettingsChanged(); _ = App.Weather.RefreshAsync(); }));
+        desk.DropDownItems.Add("Set weather location…", null, (_, _) => App.AskLocation());
+
+        var win = Sub("Windows");
+        win.DropDownItems.Add("Windows Settings", null, (_, _) => Open("ms-settings:"));
+        win.DropDownItems.Add("Task Manager", null, (_, _) => Open("taskmgr.exe"));
+        win.DropDownItems.Add("Lock screen", null, (_, _) => Native.LockWorkStation());
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Turn off Stella UI", null, (_, _) => App.Quit());
         return m;
