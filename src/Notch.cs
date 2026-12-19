@@ -135,8 +135,21 @@ public class NotchWindow : LayeredWindow
         string cls = ClassOf(fg);
         if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
         if (!IsWindowVisible(fg) || IsIconic(fg) || !GetWindowRect(fg, out var r)) return false;
+        if (!IsBrowser(pid)) return false;   // only browsers keep their tabs up there; every other app keeps the notch
         float notchL = Left + (W - 300 * s) / 2, notchR = notchL + 300 * s;
         return r.Top < topY + 34 * s && r.Bottom > topY + 34 * s && r.Right > notchL && r.Left < notchR;
+    }
+
+    static readonly Dictionary<uint, bool> browserPid = new();
+    static readonly HashSet<string> browsers = new(StringComparer.OrdinalIgnoreCase)
+    { "msedge", "chrome", "firefox", "brave", "opera", "opera_gx", "vivaldi", "arc", "iexplore", "browser", "zen", "floorp", "librewolf", "waterfox", "thorium", "chromium", "yandex", "comet", "dia" };
+    static bool IsBrowser(uint pid)
+    {
+        if (browserPid.TryGetValue(pid, out bool b)) return b;
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); b = browsers.Contains(p.ProcessName); } catch { b = false; }
+        if (browserPid.Count > 300) browserPid.Clear();
+        browserPid[pid] = b;
+        return b;
     }
 
     void UpdateTuck(Point cur)

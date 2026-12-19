@@ -82,6 +82,7 @@ public static class WindowFx
         hooks.Clear();
         if (locHook != IntPtr.Zero) { UnhookWinEvent(locHook); locHook = IntPtr.Zero; }
         refresh?.Stop(); settle?.Stop();
+        foreach (var kv in new List<KeyValuePair<IntPtr, (long ex, DateTime at)>>(hidden)) Unhide(kv.Key, kv.Value.ex);
         try { caption?.Close(); } catch { }
         snap?.Dispose(); snap = null;
     }
@@ -104,20 +105,14 @@ public static class WindowFx
                     break;
                 case MINEND:
                     restoredAt[h] = now;
-                    if (Effects && IsApp(h, false)) { var r = Bounds(h); if (!r.IsEmpty) Play(new OpenFx(r, true)); }
+                    if (Effects && IsApp(h, false)) Arrive(h, true);
                     break;
                 case SHOW:
                     if (GetAncestor(h, 2) != h) break;
                     if (!IsApp(h, false)) break;
                     bool again = shownAt.TryGetValue(h, out var t) && (now - t).TotalSeconds < 1.5;
                     shownAt[h] = now;
-                    if (!again && Effects)
-                    {
-                        var hh = h;
-                        var delay = new Timer { Interval = 40 };
-                        delay.Tick += (_, _) => { delay.Stop(); delay.Dispose(); if (IsWindowVisible(hh) && !IsIconic(hh)) { var r = Bounds(hh); if (!r.IsEmpty) Play(new OpenFx(r, false)); } };
-                        delay.Start();
-                    }
+                    if (!again && Effects && !IsIconic(h)) Arrive(h, false);
                     break;
                 case HIDE:
                 case DESTROY:
@@ -139,6 +134,101 @@ public static class WindowFx
     }
 
     static void Settle() { settle.Stop(); settle.Start(); }
+
+    // ---- windows kept invisible for a moment while their opening animation plays ----
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    static readonly Dictionary<IntPtr, (long ex, DateTime at)> hidden = new();
+    static Timer failsafe;
+
+    /// <summary>A window has just appeared (opened, or came back from the dock): hide it for a blink,
+    /// take its picture, and let the picture zoom (or rise out of the black hole) onto it.</summary>
+    static void Arrive(IntPtr h, bool fromDock)
+    {
+        if (hidden.ContainsKey(h) || Active > 4) return;
+        long ex = GetExStyle(h);
+        if ((ex & WS_EX_LAYERED) != 0) return;     // the app already controls its own see-through-ness: leave it alone
+        var r = Bounds(h);
+        if (r.IsEmpty) return;
+        SetExStyle(h, ex | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(h, 0, 0, 2 /*LWA_ALPHA*/);
+        hidden[h] = (ex, DateTime.Now);
+        EnsureFailsafe();
+        var wait = new Timer { Interval = fromDock ? 30 : 110 };
+        wait.Tick += (_, _) =>
+        {
+            wait.Stop(); wait.Dispose();
+            try
+            {
+                var sn = PrintSnap(h);
+                if (sn == null) { Unhide(h, ex); return; }
+                Fx fx = fromDock ? new BlackHoleFx(sn, true) : new ZoomFx(sn);
+                fx.Reveal = h; fx.RevealEx = ex;
+                Play(fx);
+            }
+            catch (Exception e) { App.LogError(e); Unhide(h, ex); }
+        };
+        wait.Start();
+    }
+
+    public static void UnhideAll() { foreach (var kv in new List<KeyValuePair<IntPtr, (long ex, DateTime at)>>(hidden)) Unhide(kv.Key, kv.Value.ex); }
+
+    internal static void Unhide(IntPtr h, long ex)
+    {
+        hidden.Remove(h);
+        try
+        {
+            if (!IsWindow(h)) return;
+            SetLayeredWindowAttributes(h, 0, 255, 2);
+            SetExStyle(h, ex);
+        }
+        catch { }
+    }
+
+    static void EnsureFailsafe()
+    {
+        if (failsafe == null)
+        {
+            failsafe = new Timer { Interval = 500 };
+            failsafe.Tick += (_, _) =>
+            {
+                var now = DateTime.Now;
+                foreach (var kv in new List<KeyValuePair<IntPtr, (long ex, DateTime at)>>(hidden))
+                    if ((now - kv.Value.at).TotalMilliseconds > 1500) Unhide(kv.Key, kv.Value.ex);
+                if (hidden.Count == 0) failsafe.Stop();
+            };
+        }
+        failsafe.Start();
+    }
+
+    /// <summary>Picture of a window drawn by the window itself (works while it's invisible).</summary>
+    static Snap PrintSnap(IntPtr h)
+    {
+        if (!IsWindow(h) || !GetWindowRect(h, out var wr)) return null;
+        var vb = Bounds(h);
+        if (vb.IsEmpty || wr.Width <= 0 || wr.Height <= 0 || (long)wr.Width * wr.Height > 12_000_000) return null;
+        using var full = new Bitmap(wr.Width, wr.Height, PixelFormat.Format32bppRgb);
+        using (var g = Graphics.FromImage(full))
+        {
+            IntPtr dc = g.GetHdc();
+            bool ok;
+            try { ok = PrintWindow(h, dc, 2 /*PW_RENDERFULLCONTENT*/); } finally { g.ReleaseHdc(dc); }
+            if (!ok) return null;
+        }
+        // skip it if the app drew nothing (all black), so we never zoom an empty box
+        int dark = 0, n = 0;
+        for (int y = 1; y < 6; y++) for (int x = 1; x < 6; x++)
+        {
+            var c = full.GetPixel(Math.Clamp(wr.Width * x / 6, 0, wr.Width - 1), Math.Clamp(wr.Height * y / 6, 0, wr.Height - 1));
+            n++; if (c.R + c.G + c.B < 12) dark++;
+        }
+        if (dark == n) return null;
+        var crop = Rectangle.Intersect(new Rectangle(vb.Left - wr.Left, vb.Top - wr.Top, vb.Width, vb.Height), new Rectangle(0, 0, wr.Width, wr.Height));
+        if (crop.Width < 10 || crop.Height < 10) return null;
+        var bmp = new Bitmap(crop.Width, crop.Height, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(bmp)) g.DrawImage(full, new Rectangle(0, 0, crop.Width, crop.Height), crop, GraphicsUnit.Pixel);
+        return new Snap { Hwnd = h, Bmp = bmp, Rect = new Rectangle(vb.Left, vb.Top, crop.Width, crop.Height), At = DateTime.Now };
+    }
+
 
     static void Focus(IntPtr h, bool fx)
     {
@@ -225,7 +315,7 @@ public static class WindowFx
             var r = Bounds(h);
             r.Intersect(SystemInformation.VirtualScreen);
             if (r.Width < 40 || r.Height < 40) return;
-            double sc = Math.Min(1, Math.Sqrt(1_300_000.0 / ((double)r.Width * r.Height)));
+            double sc = Math.Min(1, Math.Sqrt(2_400_000.0 / ((double)r.Width * r.Height)));
             int bw = Math.Max(1, (int)(r.Width * sc)), bh = Math.Max(1, (int)(r.Height * sc));
             var bmp = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
             using (var full = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppRgb))
@@ -267,35 +357,56 @@ public static class WindowFx
 // Effects
 // ======================================================================
 
-/// <summary>One effect: a click-through layer that draws frames for a short time, then goes away.</summary>
+/// <summary>One effect: a click-through layer that draws frames for a short time, then goes away.
+/// Frames are drawn straight into one GDI bitmap that is handed to Windows each frame, with no copying.</summary>
 public abstract class Fx : LayeredWindow
 {
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAPINFOHEADER { public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant; }
+    [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
+
     protected Rectangle area; protected float s = 1; protected double dur = 600;
-    DateTime t0; Timer tm; Bitmap frame; bool counted;
+    /// <summary>0..255: how see-through the whole layer is this frame.</summary>
+    protected byte opacity = 255;
+    /// <summary>A real window kept invisible while the effect plays; shown again at the end.</summary>
+    public IntPtr Reveal; public long RevealEx;
+    DateTime t0; Timer tm; Bitmap frame; bool counted, done;
+    IntPtr memDc, dib, oldObj;
 
     protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x20 /*transparent to clicks*/ | 0x08000000; return cp; } }
 
     public void Run()
     {
         area = Rectangle.Intersect(area, SystemInformation.VirtualScreen);
-        if (area.Width < 4 || area.Height < 4) { Dispose(); return; }
-        frame = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppPArgb);
+        if (area.Width < 4 || area.Height < 4) { ShowReal(); done = true; Dispose(); return; }
+        var bi = new BITMAPINFOHEADER { biSize = 40, biWidth = area.Width, biHeight = -area.Height, biPlanes = 1, biBitCount = 32 };
+        IntPtr screen = GetDC(IntPtr.Zero);
+        memDc = CreateCompatibleDC(screen);
+        ReleaseDC(IntPtr.Zero, screen);
+        dib = CreateDIBSection(memDc, ref bi, 0, out IntPtr bits, IntPtr.Zero, 0);
+        if (dib == IntPtr.Zero) { ShowReal(); done = true; Dispose(); return; }
+        oldObj = SelectObject(memDc, dib);
+        frame = new Bitmap(area.Width, area.Height, area.Width * 4, PixelFormat.Format32bppPArgb, bits);
         Bounds = area;
         if (!IsHandleCreated) CreateHandle();
         WindowFx.Active++; counted = true;
+        timeBeginPeriod(1);
         t0 = DateTime.Now;
         Step();
         Show();
         SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        tm = new Timer { Interval = 15 };
+        tm = new Timer { Interval = 8 };
         tm.Tick += (_, _) => Step();
         tm.Start();
     }
 
     void Step()
     {
+        if (done) return;
         double k = (DateTime.Now - t0).TotalMilliseconds / dur;
-        if (k >= 1) { Finish(); return; }
+        if (k >= 1) { ShowReal(); Finish(); return; }
         try
         {
             using (var g = Graphics.FromImage(frame))
@@ -304,17 +415,40 @@ public abstract class Fx : LayeredWindow
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
                 g.InterpolationMode = InterpolationMode.Bilinear;
+                g.CompositingQuality = CompositingQuality.HighSpeed;
                 Draw(g, Math.Clamp(k, 0, 1));
             }
-            SetBitmap(frame, area.Location);
+            Push();
         }
-        catch (Exception ex) { App.LogError(ex); Finish(); }
+        catch (Exception ex) { App.LogError(ex); ShowReal(); Finish(); }
+    }
+
+    void Push()
+    {
+        IntPtr screen = GetDC(IntPtr.Zero);
+        try
+        {
+            var size = new SIZE(area.Width, area.Height); var src = new POINT(0, 0); var dst = new POINT(area.Left, area.Top);
+            var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = 1 };
+            UpdateLayeredWindow(Handle, screen, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+        }
+        finally { ReleaseDC(IntPtr.Zero, screen); }
+    }
+
+    /// <summary>Makes the real window visible again (if this effect was standing in for it).</summary>
+    public void ShowReal()
+    {
+        if (Reveal == IntPtr.Zero) return;
+        var h = Reveal; Reveal = IntPtr.Zero;
+        WindowFx.Unhide(h, RevealEx);
     }
 
     void Finish()
     {
+        if (done) return;
+        done = true;
         tm?.Stop();
-        if (counted) { counted = false; WindowFx.Active--; }
+        if (counted) { counted = false; WindowFx.Active--; timeEndPeriod(1); }
         try { Hide(); Close(); } catch { }
     }
 
@@ -357,7 +491,14 @@ public abstract class Fx : LayeredWindow
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { tm?.Dispose(); frame?.Dispose(); if (counted) { counted = false; WindowFx.Active--; } }
+        if (disposing)
+        {
+            ShowReal();
+            tm?.Dispose(); frame?.Dispose();
+            if (counted) { counted = false; WindowFx.Active--; timeEndPeriod(1); }
+            if (memDc != IntPtr.Zero) { if (oldObj != IntPtr.Zero) SelectObject(memDc, oldObj); DeleteDC(memDc); memDc = IntPtr.Zero; }
+            if (dib != IntPtr.Zero) { DeleteObject(dib); dib = IntPtr.Zero; }
+        }
         base.Dispose(disposing);
     }
 }
@@ -415,10 +556,17 @@ public class DisperseFx : Fx
         float front = (float)(r.Width * (T / 0.5));
         if (front < r.Width)
         {
-            g.SetClip(new RectangleF(ox + Math.Max(0, front), oy, r.Width - Math.Max(0, front), r.Height));
-            g.DrawImage(sn.Bmp, new Rectangle((int)ox, (int)oy, r.Width, r.Height));
-            g.ResetClip();
+            int fx0 = (int)Math.Max(0, front);
+            if (sn.Bmp.Width == r.Width && sn.Bmp.Height == r.Height)
+                g.DrawImage(sn.Bmp, new Rectangle((int)ox + fx0, (int)oy, r.Width - fx0, r.Height), new Rectangle(fx0, 0, r.Width - fx0, r.Height), GraphicsUnit.Pixel);
+            else
+            {
+                g.SetClip(new RectangleF(ox + fx0, oy, r.Width - fx0, r.Height));
+                g.DrawImage(sn.Bmp, new Rectangle((int)ox, (int)oy, r.Width, r.Height));
+                g.ResetClip();
+            }
         }
+        g.SmoothingMode = SmoothingMode.None;
         using var b = new SolidBrush(Color.White);
         for (int i = 0; i < ps.Length; i++)
         {
@@ -447,39 +595,34 @@ public class DisperseFx : Fx
     protected override void Dispose(bool disposing) { if (disposing) sn?.Dispose(); base.Dispose(disposing); }
 }
 
-/// <summary>Minimise: a small black hole opens near the bottom and the window is pulled down into it, twisting as it goes.</summary>
+/// <summary>Minimise: a small black hole opens near the bottom and the window is pulled down into it, twisting as it goes.
+/// Played backwards when the window comes back from the dock.</summary>
 public class BlackHoleFx : Fx
 {
-    readonly Snap sn; readonly PointF hole; readonly ImageAttributes[] shade = new ImageAttributes[8];
-    const int N = 56;
+    readonly Snap sn; readonly PointF hole; readonly bool back; readonly ImageAttributes wrap = new();
+    const int N = 48;
 
-    public BlackHoleFx(Snap snap)
+    public BlackHoleFx(Snap snap, bool reverse = false)
     {
-        sn = snap; dur = 760;
+        sn = snap; back = reverse; dur = reverse ? 560 : 640;
         var r = sn.Rect;
         var mon = Screen.FromRectangle(r).Bounds;
         s = DpiScaleAt(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2));
         hole = new PointF(Math.Clamp(r.Left + r.Width / 2f, mon.Left + 90 * s, mon.Right - 90 * s), mon.Bottom - 48 * s);
         area = Rectangle.Intersect(Rectangle.FromLTRB((int)Math.Min(r.Left, hole.X - 170 * s), Math.Min(r.Top, (int)(hole.Y - 120 * s)), (int)Math.Max(r.Right, hole.X + 170 * s), mon.Bottom), mon);
-        for (int i = 0; i < shade.Length; i++)
-        {
-            float d = 1 - 0.85f * i / (shade.Length - 1), a = 1 - 0.25f * i / (shade.Length - 1);
-            var cm = new ColorMatrix(new[] { new[] { d, 0, 0, 0, 0f }, new[] { 0, d, 0, 0, 0f }, new[] { 0, 0, d, 0, 0f }, new[] { 0, 0, 0, a, 0f }, new[] { 0, 0, 0, 0, 1f } });
-            shade[i] = new ImageAttributes();
-            shade[i].SetColorMatrix(cm);
-            shade[i].SetWrapMode(WrapMode.TileFlipXY);
-        }
+        wrap.SetWrapMode(WrapMode.TileFlipXY);
     }
 
     protected override void Draw(Graphics g, double k)
     {
+        if (back) k = 1 - k;
         var r = sn.Rect; var bmp = sn.Bmp;
         float ox = r.Left - area.Left, oy = r.Top - area.Top, W = r.Width, H = r.Height;
         float hx = hole.X - area.Left, hy = hole.Y - area.Top;
         double env = k < 0.18 ? EaseOut(k / 0.18) : k > 0.86 ? 1 - EaseOut((k - 0.86) / 0.14) : 1;
+        if (back) env = Math.Min(env, k < 0.5 ? k / 0.5 : 1);
         float R = (float)(28 * s * env * (1 + 0.06 * Math.Sin(k * 40)));
 
-        // glow and the back of the bright disc around the hole
         if (R > 0.5f)
         {
             using (var gp = new GraphicsPath())
@@ -497,13 +640,16 @@ public class BlackHoleFx : Fx
         {
             double v = j / (double)N;
             double p = Math.Clamp(k * 1.55 - (1 - v) * 0.55, 0, 1);
-            double e = Math.Pow(p, 1.7);
+            double e = p * p * (1.6 - 0.6 * p);
             es[j] = e;
             ys[j] = Lerp(oy + (float)v * H, hy, e);
             cs[j] = Lerp(ox + W / 2, hx, e) + (float)(Math.Sin(e * Math.PI) * Math.Sin(v * 6 + k * 9) * 26 * s);
             ws[j] = Lerp(W, 2 * s, Math.Pow(e, 0.75));
         }
         float srcH = bmp.Height / (float)N;
+        var saveMode = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        using var shadeBrush = new SolidBrush(Color.Black);
         for (int i = 0; i < N; i++)
         {
             double e = (es[i] + es[i + 1]) / 2;
@@ -511,19 +657,21 @@ public class BlackHoleFx : Fx
             float top = ys[i], bot = Math.Max(ys[i + 1], top + 0.8f) + 0.6f;
             float w = ws[i];
             var pts = new[] { new PointF(cs[i] - w / 2, top), new PointF(cs[i] + w / 2, top), new PointF(cs[i + 1] - w / 2, bot) };
-            var src = new RectangleF(0, i * srcH, bmp.Width, srcH);
-            var ia = shade[Math.Clamp((int)(e * shade.Length), 0, shade.Length - 1)];
-            g.DrawImage(bmp, pts, src, GraphicsUnit.Pixel, ia);
+            if (e < 0.02) { g.DrawImage(bmp, pts, new RectangleF(0, i * srcH, bmp.Width, srcH), GraphicsUnit.Pixel); continue; }
+            g.DrawImage(bmp, pts, new RectangleF(0, i * srcH, bmp.Width, srcH), GraphicsUnit.Pixel, wrap);
+            // darker as it nears the hole
+            shadeBrush.Color = Color.FromArgb((int)(215 * e), 4, 2, 10);
+            g.FillPolygon(shadeBrush, new[] { pts[0], pts[1], new PointF(pts[2].X + w, bot), pts[2] });
         }
+        g.SmoothingMode = saveMode;
 
-        // the hole itself on top: black, with a thin bright edge and the front of the disc
         if (R > 0.5f)
         {
             using (var core = new SolidBrush(Color.FromArgb((int)(255 * env), 3, 2, 8))) g.FillEllipse(core, hx - R, hy - R, R * 2, R * 2);
             using (var rim = new Pen(Color.FromArgb((int)(220 * env), 255, 214, 170), 1.6f * s)) g.DrawEllipse(rim, hx - R * 1.06f, hy - R * 1.06f, R * 2.12f, R * 2.12f);
             Disc(g, hx, hy, R, k, env, 0, 180);
         }
-        if (k > 0.86)
+        if (!back && k > 0.86)
         {
             double q = (k - 0.86) / 0.14;
             float rr = (float)(18 * s * (1 + 3 * q));
@@ -548,35 +696,45 @@ public class BlackHoleFx : Fx
         g.Restore(st);
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) { sn?.Dispose(); foreach (var a in shade) a?.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { sn?.Dispose(); wrap.Dispose(); } base.Dispose(disposing); }
 }
 
-/// <summary>Open (and coming back from the dock): a light that blooms around the new window and fades.</summary>
-public class OpenFx : Fx
+/// <summary>Open: the new window grows smoothly from a little smaller to its full size while fading in,
+/// with a soft shadow under it, like a Mac (the real window stays invisible until the picture lands on it).</summary>
+public class ZoomFx : Fx
 {
-    readonly Rectangle r; readonly bool rise;
-    public OpenFx(Rectangle rect, bool fromBelow)
+    readonly Snap sn;
+    public ZoomFx(Snap snap)
     {
-        r = rect; rise = fromBelow; dur = fromBelow ? 520 : 600;
+        sn = snap; dur = 300;
+        var r = sn.Rect;
         s = DpiScaleAt(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2));
-        area = Rectangle.Inflate(r, (int)(46 * s), (int)(46 * s));
-        if (rise) area = Rectangle.FromLTRB(area.Left, area.Top, area.Right, area.Bottom + (int)(80 * s));
-        area = Rectangle.Intersect(area, Screen.FromRectangle(r).Bounds);
+        area = Rectangle.Intersect(Rectangle.Inflate(r, (int)(30 * s), (int)(30 * s)), Screen.FromRectangle(r).Bounds);
+        opacity = 0;
     }
 
     protected override void Draw(Graphics g, double k)
     {
-        double e = EaseOut(k);
-        float sc = (float)((rise ? 0.8 : 0.9) + (rise ? 0.2 : 0.1) * e);
-        float w = r.Width * sc, h = r.Height * sc;
-        float cx = r.Left + r.Width / 2f, cy = r.Top + r.Height / 2f + (rise ? (float)(70 * s * (1 - e)) : 0);
-        var rr = L(new RectangleF(cx - w / 2, cy - h / 2, w, h));
-        double a = k < 0.2 ? k / 0.2 : 1 - Math.Pow((k - 0.2) / 0.8, 1.6);
-        using (var path = Round(rr, 10 * s))
-        using (var veil = new SolidBrush(Color.FromArgb((int)(46 * (1 - e) * Math.Min(1, k / 0.1)), 255, 255, 255)))
-            g.FillPath(veil, path);
-        GlowFrame(g, rr, 10 * s, a, 0.1 + k * 0.5, 2.6f);
+        var r = sn.Rect;
+        // a fast start and a long soft landing, with the slightest overshoot
+        double e = 1 - Math.Pow(1 - k, 4);
+        double sc = 0.84 + 0.16 * e + 0.012 * Math.Sin(Math.PI * Math.Clamp((k - 0.45) / 0.55, 0, 1));
+        float w = (float)(r.Width * sc), h = (float)(r.Height * sc);
+        float cx = r.Left + r.Width / 2f - area.Left, cy = r.Top + r.Height / 2f - area.Top + (float)(14 * s * (1 - e));
+        var dst = new RectangleF(cx - w / 2, cy - h / 2, w, h);
+        // shadow
+        for (int i = 3; i >= 1; i--)
+        {
+            using var sp = Round(RectangleF.Inflate(new RectangleF(dst.X, dst.Y + 6 * s, dst.Width, dst.Height), i * 6 * s, i * 6 * s), (10 + i * 6) * s);
+            using var sb = new SolidBrush(Color.FromArgb(18, 0, 0, 0));
+            g.FillPath(sb, sp);
+        }
+        g.InterpolationMode = k > 0.9 ? InterpolationMode.HighQualityBilinear : InterpolationMode.Bilinear;
+        g.DrawImage(sn.Bmp, dst);
+        opacity = (byte)Math.Clamp(255 * Math.Min(1, k / 0.55), 0, 255);
     }
+
+    protected override void Dispose(bool disposing) { if (disposing) sn?.Dispose(); base.Dispose(disposing); }
 }
 
 /// <summary>Maximise / restore: a glowing glass outline morphs from the old size to the new one.</summary>
@@ -731,11 +889,36 @@ public class CaptionButtons : LayeredWindow
             a = new Rectangle(vb.Right - bw, vb.Top, bw, bh);
             how = "fallback";
         }
+        // cover the whole height of the title strip (some apps' own buttons are taller than Windows' standard ones)
+        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right, Math.Max(a.Bottom, vb.Top + StripHeight(h, vb, a)));
         count = a.Width >= 90 * s ? 3 : 1;
         string cls = ClassOf(h);
         if (logged.Count < 40 && logged.Add(cls + how + IsZoomed(h)))
             App.LogLine($"window buttons: {cls} ({how}, {(IsZoomed(h) ? "maximised" : "normal")}) window {vb} buttons {a} dpi {s:0.00}");
         return a;
+    }
+
+    IntPtr stripFor; Size stripSize; int stripH;
+    /// <summary>How tall the title strip is, found by looking down a column just left of the buttons until the colour changes.</summary>
+    int StripHeight(IntPtr h, Rectangle vb, Rectangle a)
+    {
+        if (h == stripFor && vb.Size == stripSize) return stripH;
+        int max = (int)(72 * s), x = a.Left - (int)(8 * s);
+        int found = a.Bottom - vb.Top;
+        try
+        {
+            using var col = new Bitmap(1, max, PixelFormat.Format32bppRgb);
+            using (var g = Graphics.FromImage(col)) g.CopyFromScreen(x, vb.Top, 0, 0, new Size(1, max));
+            var refc = col.GetPixel(0, Math.Min(max - 1, (int)(6 * s)));
+            for (int y = (int)(6 * s); y < max; y++)
+            {
+                var c = col.GetPixel(0, y);
+                if (Math.Abs(c.R - refc.R) + Math.Abs(c.G - refc.G) + Math.Abs(c.B - refc.B) > 30) { found = Math.Max(found, y); break; }
+            }
+        }
+        catch { }
+        stripFor = h; stripSize = vb.Size; stripH = Math.Min(found, max);
+        return stripH;
     }
 
     /// <summary>Picks up the title bar's colour just left of the buttons, so the cover blends in.</summary>

@@ -161,7 +161,7 @@ public static class MenuBuilder
 
         var top = Sub("Notch and top of screen");
         top.DropDownItems.Add(Check("Notch at the top", s.Notch, v => { s.Notch = v; App.SettingsChanged(); }));
-        top.DropDownItems.Add(Check("Slide the notch away when an app needs the top", s.NotchAutoHide, v => { s.NotchAutoHide = v; App.SettingsChanged(); }));
+        top.DropDownItems.Add(Check("Slide the notch away in browsers (so tabs show)", s.NotchAutoHide, v => { s.NotchAutoHide = v; App.SettingsChanged(); }));
         top.DropDownItems.Add(Check("Eyes on the notch (double-click)", s.NotchEyes, v => { s.NotchEyes = v; s.Save(); App.SettingsChanged(); }));
         top.DropDownItems.Add(Check("Say hello when Stella UI starts", s.HelloOnStart, v => { s.HelloOnStart = v; App.Settings.Save(); }));
         top.DropDownItems.Add(Check("Open Stella Center from the top edge", s.CenterOnTopEdge, v => { s.CenterOnTopEdge = v; App.SettingsChanged(); }));

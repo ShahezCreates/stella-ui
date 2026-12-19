@@ -400,6 +400,7 @@ public static class App
     /// <summary>Last-chance cleanup if something crashes: give the user their taskbar back.</summary>
     public static void EmergencyRestore()
     {
+        try { WindowFx.UnhideAll(); } catch { }
         try { if (Settings != null && Settings.OriginalMinAnimate >= 0) Switches.SetMinAnimate(Settings.OriginalMinAnimate); } catch { }
         try { Taskbar.Restore(); } catch { }
         try { DarkMode.Restore(); } catch { }
