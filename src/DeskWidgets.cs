@@ -62,7 +62,7 @@ public static class DeskWidgets
         tick.Tick += (_, _) =>
         {
             if ((DateTime.Now - statsAt).TotalSeconds > 4) { statsAt = DateTime.Now; try { Stats.Sample(); } catch { } }
-            foreach (var h in hosts.ToArray()) h.Render(false);
+            foreach (var h in hosts.ToArray()) { h.StayDown(); h.Render(false); }
         };
         Theme.Changed += () => { foreach (var h in hosts.ToArray()) h.Render(true); };
         App.Weather.Updated += _ => { foreach (var h in hosts.ToArray()) h.Render(true); };
@@ -106,13 +106,30 @@ public static class DeskWidgets
         foreach (var sp in Specs)
             if (!hosts.Any(h => h.Spec == sp))
             {
-                var h = new WidgetHost(sp);
-                hosts.Add(h);
-                h.Place();
+                try { var h = new WidgetHost(sp); h.Place(); hosts.Add(h); }
+                catch (Exception ex) { App.LogError(ex); }
             }
-        foreach (var h in hosts) h.ShowWidget();
+        foreach (var h in hosts) { try { h.ShowWidget(); } catch (Exception ex) { App.LogError(ex); } }
         Stats.Sample(); statsAt = DateTime.Now;
         tick.Start();
+        HookDesktopClicks();
+        if (!logged) { logged = true; App.LogLine($"widgets: {hosts.Count} shown ({hosts.Count(h => h.IsHandleCreated && IsWindow(h.Handle) && IsWindowVisible(h.Handle))} visible)"); }
+    }
+
+    static bool logged;
+    delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
+    static WinEventProc hookProc; static IntPtr hook;
+    /// <summary>When you click the desktop, Windows lifts it; put the widgets straight back on top of it so they never blink away.</summary>
+    static void HookDesktopClicks()
+    {
+        if (hook != IntPtr.Zero) return;
+        hookProc = (_, ev, hwnd, _, _, _, _) =>
+        {
+            string c = ClassOf(hwnd);
+            if (c == "Progman" || c == "WorkerW" || c == "SHELLDLL_DefView" || c == "SysListView32") foreach (var h in hosts.ToArray()) h.StayDown();
+        };
+        hook = SetWinEventHook(3 /*EVENT_SYSTEM_FOREGROUND*/, 3, IntPtr.Zero, hookProc, 0, 0, 0 /*OUTOFCONTEXT*/);
     }
 
     static void Drop(WidgetHost h) { hosts.Remove(h); try { h.Close(); h.Dispose(); } catch { } }
@@ -193,10 +210,37 @@ public class WidgetHost : LayeredWindow
     public bool ParentAlive => desk == IntPtr.Zero || IsWindow(desk);
 
     /// <summary>The desktop window that holds the icons (Progman, or the WorkerW that some setups use).</summary>
-    static IntPtr DesktopParent()
+    static IntPtr DesktopParent() => IntPtr.Zero;   // top-level windows kept just above the desktop (child-of-desktop windows didn't appear on some PCs)
+
+    /// <summary>The window ours should go right under, so that it ends up just above the desktop (and next to the other widgets).</summary>
+    internal static IntPtr DesktopSlot(IntPtr self)
     {
-        var progman = FindWindow("Progman", null);
-        return progman;
+        var deskWin = FindWindow("Progman", null);
+        if (deskWin == IntPtr.Zero) return HWND_BOTTOM;
+        var x = deskWin;
+        for (int i = 0; i < 40; i++)
+        {
+            var prev = GetWindow(x, 3 /*GW_HWNDPREV*/);
+            if (prev == IntPtr.Zero) break;
+            if (prev == self) return self;
+            string c = ClassOf(prev);
+            GetWindowThreadProcessId(prev, out uint pid);
+            bool ours = pid == (uint)Environment.ProcessId && GetWindowTextLength(prev) > 0 && TitleOf(prev).StartsWith("Stella UI Widget");
+            if (c == "WorkerW" || ours) { x = prev; continue; }
+            if ((GetExStyle(prev) & 0x8) != 0) return HWND_NOTOPMOST;
+            return prev;
+        }
+        return HWND_NOTOPMOST;
+    }
+
+    static string TitleOf(IntPtr h) { var sb = new System.Text.StringBuilder(64); GetWindowText(h, sb, 64); return sb.ToString(); }
+
+    public void StayDown()
+    {
+        if (!IsHandleCreated || !shownW) return;
+        var slot = DesktopSlot(Handle);
+        if (slot == Handle) return;
+        SetWindowPos(Handle, slot, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200);
     }
 
     protected override CreateParams CreateParams
@@ -218,6 +262,16 @@ public class WidgetHost : LayeredWindow
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x0021 /*WM_MOUSEACTIVATE*/) { m.Result = (IntPtr)3; /*MA_NOACTIVATE*/ return; }
+        if (m.Msg == 0x0046 /*WM_WINDOWPOSCHANGING*/ && desk == IntPtr.Zero)
+        {
+            var wp = Marshal.PtrToStructure<WINDOWPOS>(m.LParam);
+            if ((wp.flags & 0x0004u) == 0)
+            {
+                var slot = DesktopSlot(Handle);
+                if (slot == Handle) wp.flags |= 0x0004u; else wp.hwndInsertAfter = slot;
+                Marshal.StructureToPtr(wp, m.LParam, false);
+            }
+        }
         base.WndProc(ref m);
     }
 
@@ -255,7 +309,7 @@ public class WidgetHost : LayeredWindow
         if (!IsHandleCreated) CreateHandle();
         shownW = true;
         ShowWindow(Handle, 4 /*SW_SHOWNOACTIVATE*/);
-        if (desk == IntPtr.Zero) SetWindowPos(Handle, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (desk == IntPtr.Zero) StayDown();
         else SetWindowPos(Handle, IntPtr.Zero /*top among the desktop's children: over the icons layer*/, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         Render(true);
     }
