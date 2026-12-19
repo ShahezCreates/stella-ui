@@ -518,6 +518,8 @@ public class DockWindow : LayeredWindow
                 m.Items.Add("Keep in Dock", null, (_, _) => Pin(sl));
             if (sl.Windows.Count > 0)
                 m.Items.Add(sl.Windows.Count == 1 ? "Close window" : $"Close {sl.Windows.Count} windows", null, (_, _) => { foreach (var w in sl.Windows) PostMessage(w, 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero); });
+            if (sl.Windows.Count > 0)
+                m.Items.Add("End task", null, (_, _) => { var wins = sl.Windows.ToList(); System.Threading.Tasks.Task.Run(() => RunningApps.EndTask(wins)); });
             if (sl.Item != null && sl.Item.Kind != "recycle")
             {
                 m.Items.Add(new ToolStripSeparator());

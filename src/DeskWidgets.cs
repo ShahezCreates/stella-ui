@@ -62,6 +62,7 @@ public static class DeskWidgets
         tick.Tick += (_, _) =>
         {
             if ((DateTime.Now - statsAt).TotalSeconds > 4) { statsAt = DateTime.Now; try { Stats.Sample(); } catch { } }
+            if (EditMode && (DateTime.Now - EditTouched).TotalSeconds > 30) SetEdit(false);   // forgot to press Done
             foreach (var h in hosts.ToArray()) { h.StayDown(); h.Render(false); }
         };
         Theme.Changed += () => { foreach (var h in hosts.ToArray()) h.Render(true); };
@@ -117,6 +118,17 @@ public static class DeskWidgets
     }
 
     static bool logged;
+
+    /// <summary>Widgets stay put. Hold one for 2 seconds to edit: then they can be moved, resized, changed or removed.</summary>
+    public static bool EditMode { get; private set; }
+    public static DateTime EditTouched;
+    public static void SetEdit(bool on)
+    {
+        if (EditMode == on) return;
+        EditMode = on; EditTouched = DateTime.Now;
+        foreach (var h in hosts.ToArray()) h.Render(true);
+        if (!on) Save();
+    }
     delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
     [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
     static WinEventProc hookProc; static IntPtr hook;
@@ -127,7 +139,7 @@ public static class DeskWidgets
         hookProc = (_, ev, hwnd, _, _, _, _) =>
         {
             string c = ClassOf(hwnd);
-            if (c == "Progman" || c == "WorkerW" || c == "SHELLDLL_DefView" || c == "SysListView32") foreach (var h in hosts.ToArray()) h.StayDown();
+            if (c == "Progman" || c == "WorkerW" || c == "SHELLDLL_DefView" || c == "SysListView32") { foreach (var h in hosts.ToArray()) h.StayDown(); if (EditMode && (DateTime.Now - EditTouched).TotalMilliseconds > 600) SetEdit(false); }
         };
         hook = SetWinEventHook(3 /*EVENT_SYSTEM_FOREGROUND*/, 3, IntPtr.Zero, hookProc, 0, 0, 0 /*OUTOFCONTEXT*/);
     }
@@ -195,6 +207,8 @@ public class WidgetHost : LayeredWindow
     bool hover, down, dragging, resizing, shownW;
     Point downAt, startPos; Size startSize;
     readonly List<(RectangleF r, Action a)> hits = new();
+    readonly Timer hold = new() { Interval = 2000 };
+    bool heldIntoEdit;
     const int Pad = 8;   // room for the soft shadow, in logical px
 
     public WidgetHost(WidgetSpec spec)
@@ -204,6 +218,11 @@ public class WidgetHost : LayeredWindow
         TopMost = false;
         desk = DesktopParent();
         MouseDown += OnDown; MouseMove += OnMove; MouseUp += OnUp;
+        hold.Tick += (_, _) =>
+        {
+            hold.Stop();
+            if (down && !dragging) { heldIntoEdit = true; DeskWidgets.SetEdit(true); }
+        };
         MouseLeave += (_, _) => { if (!down) { hover = false; Render(true); } };
     }
 
@@ -324,7 +343,10 @@ public class WidgetHost : LayeredWindow
     {
         if (e.Button == MouseButtons.Right) { ShowMenu(e.Location); return; }
         if (e.Button != MouseButtons.Left) return;
-        down = true; dragging = false; resizing = Grip.Contains(e.Location);
+        down = true; dragging = false; heldIntoEdit = false;
+        resizing = DeskWidgets.EditMode && Grip.Contains(e.Location);
+        if (!DeskWidgets.EditMode) { hold.Stop(); hold.Start(); }
+        DeskWidgets.EditTouched = DateTime.Now;
         downAt = Cursor.Position; startPos = new Point(Spec.X, Spec.Y); startSize = new Size(Spec.W, Spec.H);
         Capture = true;
     }
@@ -335,11 +357,13 @@ public class WidgetHost : LayeredWindow
         {
             if (!hover) { hover = true; Render(true); }
             else Render(false);
-            Cursor = Grip.Contains(e.Location) ? Cursors.SizeNWSE : Cursors.Default;
+            Cursor = DeskWidgets.EditMode ? (Grip.Contains(e.Location) ? Cursors.SizeNWSE : Cursors.SizeAll) : Cursors.Default;
             return;
         }
         var d = new Point(Cursor.Position.X - downAt.X, Cursor.Position.Y - downAt.Y);
+        if (!DeskWidgets.EditMode) { if (Math.Abs(d.X) + Math.Abs(d.Y) > 12) hold.Stop(); return; }   // locked: no moving
         if (!dragging && Math.Abs(d.X) + Math.Abs(d.Y) < 5) return;
+        DeskWidgets.EditTouched = DateTime.Now;
         dragging = true;
         if (resizing)
         {
@@ -356,7 +380,8 @@ public class WidgetHost : LayeredWindow
     void OnUp(object sender, MouseEventArgs e)
     {
         if (!down) return;
-        down = false; Capture = false;
+        down = false; Capture = false; hold.Stop();
+        if (heldIntoEdit) { heldIntoEdit = false; return; }   // that press just switched editing on
         if (dragging)
         {
             // snap to a soft 8px grid so rows line up
@@ -367,6 +392,7 @@ public class WidgetHost : LayeredWindow
             return;
         }
         foreach (var (r, a) in hits.ToArray()) if (r.Contains(e.Location)) { a(); Render(true); return; }
+        if (DeskWidgets.EditMode) return;   // in edit mode a tap doesn't open things
         Click();
     }
 
@@ -437,6 +463,7 @@ public class WidgetHost : LayeredWindow
         }
         Opt("Solid card (less see-through)", "solid");
         m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(DeskWidgets.EditMode ? "Done editing" : "Edit widgets (or hold a widget for 2 s)", null, (_, _) => DeskWidgets.SetEdit(!DeskWidgets.EditMode));
         m.Items.Add("Widget library…", null, (_, _) => DeskWidgets.OpenLibrary());
         m.Items.Add("Remove this widget", null, (_, _) => BeginInvoke(new Action(() => DeskWidgets.Remove(Spec))));
         m.Show(this, at);
@@ -448,7 +475,8 @@ public class WidgetHost : LayeredWindow
         if (!IsHandleCreated || !shownW || IsDisposed) return;
         var now = DateTime.Now; var t = Theme.Current;
         string state = WidgetArt.StateKey(Spec, now);
-        string key = $"{state}|{Spec.W}x{Spec.H}|{hover}|{t.AccentColor.ToArgb()}|{t.IsLight}|{string.Join(",", Spec.Opt.Select(o => o.Key + o.Value))}";
+        bool edit = DeskWidgets.EditMode;
+        string key = $"{state}|{Spec.W}x{Spec.H}|{hover}|{edit}|{t.AccentColor.ToArgb()}|{t.IsLight}|{string.Join(",", Spec.Opt.Select(o => o.Key + o.Value))}";
         if (!force && key == lastKey) return;
         lastKey = key;
         var box = ScreenBox();
@@ -461,13 +489,34 @@ public class WidgetHost : LayeredWindow
             var r = Card;
             WidgetArt.Glass(g, r, new Rectangle(Spec.X, Spec.Y, (int)r.Width, (int)r.Height), s, Spec.On("solid"));
             hits.Clear();
-            WidgetArt.Draw(g, Spec, r, s, now, hits);
-            if (hover)
+            WidgetArt.Draw(g, Spec, r, s, now, edit ? null : hits);
+            if (edit)
             {
-                using var p = new Pen(Color.FromArgb(140, t.TextColor), 1.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                hits.Clear();
+                // editing: a dashed outline, a resize corner, and buttons to remove, change and finish
+                using (var dash = new Pen(Color.FromArgb(210, t.AccentColor), 2f * s) { DashStyle = DashStyle.Dash })
+                using (var op = LayeredWindow.RoundRect(RectangleF.Inflate(r, -1.5f * s, -1.5f * s), 21 * s)) g.DrawPath(dash, op);
+                using var p = new Pen(t.TextColor, 2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
                 var gr = Grip;
-                g.DrawLine(p, gr.Right - 7 * s, gr.Bottom - 14 * s, gr.Right - 14 * s, gr.Bottom - 7 * s);
-                g.DrawLine(p, gr.Right - 7 * s, gr.Bottom - 9 * s, gr.Right - 9 * s, gr.Bottom - 7 * s);
+                using (var gb = new SolidBrush(Color.FromArgb(200, t.AccentColor))) g.FillEllipse(gb, RectangleF.Inflate(gr, -1 * s, -1 * s));
+                using (var wp = new Pen(Color.White, 1.8f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawLine(wp, gr.Right - 7 * s, gr.Bottom - 14 * s, gr.Right - 14 * s, gr.Bottom - 7 * s);
+                    g.DrawLine(wp, gr.Right - 7 * s, gr.Bottom - 9 * s, gr.Right - 9 * s, gr.Bottom - 7 * s);
+                }
+                void Badge(RectangleF br, string icon, Color c, Action act)
+                {
+                    using (var b = new SolidBrush(c)) g.FillEllipse(b, br);
+                    Icons.Draw(g, icon, RectangleF.Inflate(br, -6 * s, -6 * s), Color.White);
+                    hits.Add((RectangleF.Inflate(br, 3 * s, 3 * s), act));
+                }
+                float bd = 24 * s;
+                Badge(new RectangleF(r.X + 6 * s, r.Y + 6 * s, bd, bd), Icons.Minus, Color.FromArgb(235, 90, 92, 104), () => BeginInvoke(new Action(() => DeskWidgets.Remove(Spec))));
+                Badge(new RectangleF(r.Right - bd - 6 * s, r.Y + 6 * s, bd, bd), Icons.Sliders, Color.FromArgb(235, t.AccentColor), () => BeginInvoke(new Action(() => ShowMenu(Point.Round(new PointF(r.Right - 20 * s, r.Y + 34 * s))))));
+                var done = new RectangleF(r.X + r.Width / 2 - 34 * s, r.Bottom - 34 * s, 68 * s, 26 * s);
+                using (var dp = LayeredWindow.RoundRect(done, 13 * s)) using (var db = new SolidBrush(t.AccentColor)) g.FillPath(db, dp);
+                using (var df = t.MakeFont(11.5f * s, FontStyle.Bold)) g.DrawString("Done", df, Brushes.White, done, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                hits.Add((done, () => DeskWidgets.SetEdit(false)));
             }
         }
         SetBitmap(bmp, ToParent(box.Location));
@@ -885,7 +934,7 @@ public class WidgetLibrary : Form
         using var fg = new SolidBrush(t.TextColor);
         using var soft = new SolidBrush(Color.FromArgb(160, t.TextColor));
         using (var f = t.MakeFont(20 * s, FontStyle.Bold)) g.DrawString("Widget library", f, fg, 26 * s, 18 * s);
-        using (var f = t.MakeFont(12 * s)) g.DrawString("Click a widget to add it to your desktop. On the desktop: drag to move, drag the corner to resize, right-click to change it.", f, soft, new RectangleF(28 * s, 52 * s, Width - 56 * s, 20 * s));
+        using (var f = t.MakeFont(12 * s)) g.DrawString("Click a widget to add it. On the desktop, hold any widget for 2 seconds to move, resize, change or remove widgets; press Done when finished.", f, soft, new RectangleF(28 * s, 52 * s, Width - 56 * s, 20 * s));
         // close button
         var cr = new RectangleF(Width - 46 * s, 16 * s, 30 * s, 30 * s);
         using (var b = new SolidBrush(t.Ink(cr.Contains(mouse) ? 40 : 18))) g.FillEllipse(b, cr);

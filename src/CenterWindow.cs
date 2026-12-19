@@ -948,19 +948,12 @@ public class CenterWindow : LayeredWindow
             var app = a;
             float by = row.Y + rowH / 2 - 12 * s;
             if (!a.Background) SmallBtn(g, new RectangleF(row.Right - 150 * s, by, 64 * s, 24 * s), "Switch", false, () => { HidePanel(); RunningApps.SwitchTo(app); });
-            bool confirming = confirmKey == a.Key;
-            string closeLabel = confirming ? (a.Background ? "Sure? End" : "Sure? Force") : a.Background ? "End" : "Close";
-            SmallBtn(g, new RectangleF(row.Right - 80 * s, by, 78 * s, 24 * s), closeLabel, true, () =>
+            SmallBtn(g, new RectangleF(row.Right - 80 * s, by, 78 * s, 24 * s), "End task", true, () =>
             {
-                if (!app.Background && !confirming)
-                {
-                    // ask nicely first; a second tap within a few seconds forces it
-                    RunningApps.Close(app); confirmKey = app.Key; confirmAt = DateTime.Now;
-                }
-                else if (app.Background && !confirming) { confirmKey = app.Key; confirmAt = DateTime.Now; }
-                else { RunningApps.Kill(app); confirmKey = null; }
-                Render();
-                System.Threading.Tasks.Task.Delay(900).ContinueWith(_ => BeginInvoke(new Action(LoadRunning)));
+                // like Windows' End task: the app and all its parts stop straight away
+                RunningApps.Kill(app);
+                running?.Remove(app); Render();
+                System.Threading.Tasks.Task.Delay(700).ContinueWith(_ => BeginInvoke(new Action(LoadRunning)));
             });
         }
         if (rows.Count > max) Txt(g, "Scroll for more", 10.5f, new RectangleF(list.X, list.Bottom - 2 * s, list.Width - 8 * s, 16 * s), 130, false, new StringFormat(NoWrap) { Alignment = StringAlignment.Far });

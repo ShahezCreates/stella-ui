@@ -109,9 +109,24 @@ public static class RunningApps
         Kill(a);
     }
 
+    /// <summary>Like Windows' "End task": stops the app and everything it started, straight away.</summary>
     public static void Kill(App a)
     {
         foreach (var id in a.Pids)
-            try { using var p = Process.GetProcessById(id); p.Kill(); } catch { }
+            try { using var p = Process.GetProcessById(id); p.Kill(true); } catch { }
+    }
+
+    /// <summary>End task for whatever app owns these windows (used by the Dock).</summary>
+    public static void EndTask(IEnumerable<IntPtr> windows)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var h in windows)
+        {
+            GetWindowThreadProcessId(h, out uint pid);
+            try { using var p = Process.GetProcessById((int)pid); if (p.Id != Environment.ProcessId && !Skip.Contains(p.ProcessName)) names.Add(p.ProcessName); } catch { }
+        }
+        foreach (var n in names)
+            foreach (var p in Process.GetProcessesByName(n))
+                try { if (p.SessionId == Process.GetCurrentProcess().SessionId) p.Kill(true); } catch { } finally { p.Dispose(); }
     }
 }
