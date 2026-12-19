@@ -178,7 +178,7 @@ public class CenterWindow : LayeredWindow
     {
         if (tab == "ai" && stellaOnline != true) _ = CheckStella();
         if (tab == "volume") { appVols = AppVolumes.List(); }
-        if (tab == "wifi") { listScroll = 0; pwFor = null; input["wifi"] = ""; LoadWifi(nets == null); }
+        if (tab == "wifi") { listScroll = 0; pwFor = null; input["wifi"] = ""; LoadWifi(true); }
         if (tab == "bt") { listScroll = 0; LoadBt(); }
         stateTimer.Interval = tab == "clock" && Clocks.StopwatchRunning ? 100 : 1000;
         Render();
