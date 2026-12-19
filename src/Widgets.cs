@@ -33,25 +33,48 @@ public class DesktopWidget : LayeredWindow
         get { var cp = base.CreateParams; cp.ExStyle &= ~(int)WS_EX_TOPMOST; cp.ExStyle |= 0x08000000 /*WS_EX_NOACTIVATE*/ | 0x20 /*TRANSPARENT: clicks go to the desktop*/; return cp; }
     }
 
-    // stay at the very bottom, under every window
+    // sit just above the desktop: under every app, but over the wallpaper and icons layer
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x0046 /*WM_WINDOWPOSCHANGING*/)
         {
             var wp = System.Runtime.InteropServices.Marshal.PtrToStructure<WINDOWPOS>(m.LParam);
-            wp.hwndInsertAfter = (IntPtr)1; /*HWND_BOTTOM*/
-            wp.flags &= ~0x0004u; /*not SWP_NOZORDER*/
-            System.Runtime.InteropServices.Marshal.StructureToPtr(wp, m.LParam, false);
+            if ((wp.flags & 0x0004u) == 0 /*z-order is changing*/)
+            {
+                var slot = DesktopSlot();
+                if (slot == Handle) wp.flags |= 0x0004u; else wp.hwndInsertAfter = slot;
+                System.Runtime.InteropServices.Marshal.StructureToPtr(wp, m.LParam, false);
+            }
         }
         base.WndProc(ref m);
+    }
+
+    /// <summary>The window ours should go right under, so that ours ends up directly above the desktop.</summary>
+    IntPtr DesktopSlot()
+    {
+        var desk = FindWindow("Progman", null);
+        if (desk == IntPtr.Zero) return (IntPtr)1;
+        // step over the desktop's own helper windows (and ours) that sit just above it
+        var x = desk;
+        for (int i = 0; i < 8; i++)
+        {
+            var prev = GetWindow(x, 3 /*GW_HWNDPREV*/);
+            if (prev == IntPtr.Zero) break;
+            if (prev == Handle) return Handle;           // already in place
+            if (ClassOf(prev) == "WorkerW") { x = prev; continue; }
+            if ((GetExStyle(prev) & 0x8) != 0) return HWND_NOTOPMOST;   // nothing normal above: top of the normal band is fine
+            return prev;
+        }
+        return HWND_NOTOPMOST;
     }
 
     /// <summary>Widgets belong on the desktop: if anything lifted them above an app, push them back under every window.</summary>
     void StayDown()
     {
         if (!IsHandleCreated || !Visible) return;
-        if ((GetExStyle(Handle) & 0x8) != 0 /*WS_EX_TOPMOST*/) SetWindowPos(Handle, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        SetWindowPos(Handle, (IntPtr)1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200 /*NOOWNERZORDER*/);
+        var slot = DesktopSlot();
+        if (slot == Handle) return;
+        SetWindowPos(Handle, slot, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x0200 /*NOOWNERZORDER*/);
     }
 
     public void Apply()
