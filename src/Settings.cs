@@ -52,6 +52,7 @@ public class Settings
     public bool NotchReplacesBar { get; set; }
     public List<WidgetSpec> Widgets { get; set; }
     public DateTime LastUpdateCheck { get; set; }
+    public string LyricStyle { get; set; } = "reel";
 
     public static string Folder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StellaUI");
     /// <summary>Carry settings over from the old Frost name, so pinned apps and choices survive the rename.</summary>

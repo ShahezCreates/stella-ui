@@ -46,7 +46,8 @@ public class MusicWindow : Form
         resync.Tick += (_, _) => _ = App.Media.RefreshAsync();
         KeyDown += OnKey;
         MouseMove += (_, e) => { if (e.Location != lastMouse) { lastMouse = e.Location; mouseMovedAt = DateTime.Now; if (cursorHidden) { Cursor.Show(); cursorHidden = false; } } };
-        MouseDoubleClick += (_, _) => HideMusic();
+        MouseDoubleClick += (_, e) => { if (!hits.Any(h => RectangleF.Inflate(h.r, 20, 20).Contains(e.Location)) && e.Y < Height - 200 * s) HideMusic(); };
+        MouseUp += (_, e) => { if (e.Button != MouseButtons.Left) return; foreach (var (r, a) in hits.ToArray()) if (r.Contains(e.Location)) { a(); Invalidate(); return; } };
         Deactivate += (_, _) => { if (Visible && (DateTime.Now - start).TotalMilliseconds > 800) HideMusic(); };
         App.Media.Changed += () => { if (Visible) Prepare(); };
     }
@@ -81,6 +82,13 @@ public class MusicWindow : Form
         App.MusicModeClosed();
     }
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Tab) { NextStyle(1); return true; }
+        if (keyData == (Keys.Tab | Keys.Shift)) { NextStyle(-1); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     void OnKey(object sender, KeyEventArgs e)
     {
         switch (e.KeyCode)
@@ -89,6 +97,8 @@ public class MusicWindow : Form
             case Keys.Space: App.Media.Command("toggle"); break;
             case Keys.Right: App.Media.Command("next"); break;
             case Keys.Left: App.Media.Command("prev"); break;
+            case Keys.Tab: NextStyle(e.Shift ? -1 : 1); break;
+            case >= Keys.D1 and <= Keys.D6: SetStyle(Styles[e.KeyCode - Keys.D1].key); break;
             default: return;
         }
         e.Handled = e.SuppressKeyPress = true;
@@ -191,6 +201,26 @@ public class MusicWindow : Form
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
 
+    // ---------------- drawing ----------------
+    readonly List<(RectangleF r, Action a)> hits = new();
+    static readonly (string key, string name)[] Styles =
+        { ("reel", "Reel"), ("spotlight", "Spotlight"), ("typewriter", "Typewriter"), ("stack", "Stack"), ("flow", "Flow"), ("minimal", "Minimal") };
+    string Style { get { var k = App.Settings.LyricStyle; return Styles.Any(x => x.key == k) ? k : "reel"; } }
+    void SetStyle(string k) { App.Settings.LyricStyle = k; App.Settings.Save(); layouts.Clear(); Invalidate(); }
+    void NextStyle(int dir) { int i = Array.FindIndex(Styles, x => x.key == Style); SetStyle(Styles[(i + dir + Styles.Length) % Styles.Length].key); }
+
+    static string clockFamily;
+    Font ClockFont(float px)
+    {
+        if (clockFamily == null)
+        {
+            clockFamily = "Segoe UI Light";
+            foreach (var f in new[] { "Bahnschrift Light", "Bahnschrift SemiLight", "Segoe UI Variable Display Light" })
+                try { using var ff = new FontFamily(f); clockFamily = f; break; } catch { }
+        }
+        return new Font(clockFamily, px * s, FontStyle.Regular, GraphicsUnit.Pixel);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -200,79 +230,155 @@ public class MusicWindow : Form
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         double t = (DateTime.Now - start).TotalSeconds;
         var m = App.Media.Current;
+        hits.Clear();
 
-        // ---- glowing edges: each side follows where the sound is, soft or neon with the song's intensity ----
-        float neon = Math.Clamp((energy - 0.38f) / 0.3f, 0, 1);
-        Color Tone(Color c, float heat)
-        {
-            float h = c.GetHue(), sat = 0.45f + 0.55f * Math.Max(neon, heat * 0.6f), lum = 0.72f - 0.16f * Math.Max(neon, heat * 0.5f);
-            return Look.FromHsl(h, Math.Min(1, sat), lum);
-        }
-        Color Edge(double phase, float heat) => Tone(Look.Mix(c1, c2, (float)((Math.Sin(t * 0.9 + phase) + 1) / 2)), heat);
-        void Side(int side, float k, double phase)
-        {
-            if (k < 0.015f) return;
-            var c = Edge(phase, k);
-            bool horiz = side == 0 || side == 2;   // top or bottom
-            float len = horiz ? W : H;
-            float depth = (30 + 260 * k + 60 * flash * k) * s;
-            int a0 = (int)Math.Clamp(40 + 215 * k, 0, 255);
-            // a band along the edge
-            RectangleF band = side switch { 0 => new(0, 0, W, depth), 2 => new(0, H - depth, W, depth), 1 => new(W - depth, 0, depth, H), _ => new(0, 0, depth, H) };
-            using (var lb = new LinearGradientBrush(RectangleF.Inflate(band, 1, 1), Color.FromArgb(side is 0 or 3 ? a0 * 2 / 3 : 0, c), Color.FromArgb(side is 0 or 3 ? 0 : a0 * 2 / 3, c), horiz ? LinearGradientMode.Vertical : LinearGradientMode.Horizontal))
-                g.FillRectangle(lb, band);
-            // a brighter hot spot that wanders along the edge, bigger when it's louder
-            float along = (float)((Math.Sin(t * (0.6 + side * 0.17) + phase * 2.1) + 1) / 2) * 0.7f + 0.15f;
-            float spot = len * (0.25f + 0.45f * k), sd = depth * 1.6f;
-            RectangleF er = side switch
-            {
-                0 => new(W * along - spot / 2, -sd / 2, spot, sd),
-                2 => new(W * along - spot / 2, H - sd / 2, spot, sd),
-                1 => new(W - sd / 2, H * along - spot / 2, sd, spot),
-                _ => new(-sd / 2, H * along - spot / 2, sd, spot),
-            };
-            using var gp = new GraphicsPath(); gp.AddEllipse(er);
-            using var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(Math.Min(255, a0 + 20), Look.Mix(c, Color.White, 0.15f * neon)), SurroundColors = new[] { Color.FromArgb(0, c) } };
-            g.FillEllipse(pb, er);
-            // a thin bright rim when it's hot (the neon look)
-            if (k > 0.45f)
-            {
-                using var rim = new Pen(Color.FromArgb((int)(255 * (k - 0.45f) / 0.55f * (0.4f + 0.6f * neon)), Look.Mix(c, Color.White, 0.35f)), (1.5f + 3 * k) * s);
-                switch (side) { case 0: g.DrawLine(rim, 0, 1, W, 1); break; case 2: g.DrawLine(rim, 0, H - 2, W, H - 2); break; case 1: g.DrawLine(rim, W - 2, 0, W - 2, H); break; default: g.DrawLine(rim, 1, 0, 1, H); break; }
-            }
-        }
-        Side(3, eL, 1); Side(1, eR, 3); Side(0, eT, 0); Side(2, eB, 2);
-
-        // ---- clock at the top ----
-        using (var fc = Theme.Current.MakeFont(30 * s)) using (var fb = new SolidBrush(Color.FromArgb(150, 255, 255, 255)))
-            g.DrawString(DateTime.Now.ToString("h:mm"), fc, fb, new RectangleF(0, 40 * s, W, 40 * s), new StringFormat { Alignment = StringAlignment.Center });
-        using (var fd = Theme.Current.MakeFont(12 * s)) using (var fb = new SolidBrush(Color.FromArgb(110, 255, 255, 255)))
-            g.DrawString(DateTime.Now.ToString("ddd d MMM"), fd, fb, new RectangleF(0, 26 * s, W, 20 * s), new StringFormat { Alignment = StringAlignment.Center });
+        DrawEdges(g, W, H, t);
+        DrawClock(g, W);
 
         if (m == null)
         {
-            Center(g, "Nothing is playing", 34, 255, H / 2f - 30 * s, true);
-            Center(g, "Start a song in Spotify. Esc to go back.", 15, 150, H / 2f + 20 * s, false);
+            Center(g, "Nothing is playing", 30, 230, H / 2f - 30 * s, true);
+            Center(g, "Start a song in Spotify. Esc to go back.", 14, 140, H / 2f + 14 * s, false);
             return;
         }
 
-        // ---- lyrics as a constellation ----
+        var lyr = new RectangleF(W * 0.08f, 170 * s, W * 0.84f, H - 170 * s - 230 * s);
         double pos = m.LivePosition + 0.05;
-        if (lines != null) DrawLyrics(g, pos, W, H);
+        if (lines != null) DrawLyrics(g, pos, lyr);
         else
         {
-            Center(g, m.title, 46, 255, H / 2f - 50 * s, true);
-            Center(g, m.artist, 20, 190, H / 2f + 10 * s, false);
-            Center(g, loadingLyrics ? "Finding the lyrics…" : "No synced lyrics found for this song", 13, 120, H / 2f + 46 * s, false);
+            Center(g, m.title, 40, 245, lyr.Y + lyr.Height / 2 - 40 * s, true);
+            Center(g, loadingLyrics ? "Finding the lyrics…" : "No synced lyrics for this song", 13, 130, lyr.Y + lyr.Height / 2 + 14 * s, false);
         }
+        DrawCard(g, W, H, m, t);
+    }
 
-        // ---- song, progress and keys at the bottom ----
-        float by = H - 74 * s;
-        Center(g, string.IsNullOrEmpty(m.artist) ? m.title : $"{m.title}  ·  {m.artist}", 15, 220, by, true);
-        float pw = Math.Min(520 * s, W * 0.5f), px = (W - pw) / 2, py = by + 30 * s;
-        using (var b = new SolidBrush(Color.FromArgb(50, 255, 255, 255))) g.FillRectangle(b, px, py, pw, 3 * s);
-        if (m.duration > 0) using (var b = new SolidBrush(Color.FromArgb(230, Edge(0, 0.5f)))) g.FillRectangle(b, px, py, (float)(pw * Math.Clamp(m.LivePosition / m.duration, 0, 1)), 3 * s);
-        Center(g, (m.playing ? "" : "Paused  ·  ") + "Space play/pause  ·  ← → previous/next  ·  Esc hide (music keeps playing)", 11.5f, 110, py + 12 * s, false);
+    // ---- light at the edges: a few thin glows that sit where the sound is, in flowing colours ----
+    static readonly Color[] Gem = { Color.FromArgb(66, 133, 244), Color.FromArgb(155, 114, 203), Color.FromArgb(217, 101, 158), Color.FromArgb(255, 160, 90) };
+    void DrawEdges(Graphics g, int W, int H, double t)
+    {
+        float neon = Math.Clamp((energy - 0.38f) / 0.3f, 0, 1);
+        void Glow(int side, float k, double phase)
+        {
+            if (k < 0.04f) return;
+            bool horiz = side is 0 or 2;
+            float len = (horiz ? W : H) * (0.10f + 0.32f * k);
+            float centre = (float)((horiz ? W : H) * (0.5 + 0.3 * Math.Sin(t * (0.17 + side * 0.03) + phase)));
+            PointF a, b;
+            switch (side)
+            {
+                case 0: a = new(centre - len / 2, 0); b = new(centre + len / 2, 0); break;
+                case 2: a = new(centre - len / 2, H); b = new(centre + len / 2, H); break;
+                case 1: a = new(W, centre - len / 2); b = new(W, centre + len / 2); break;
+                default: a = new(0, centre - len / 2); b = new(0, centre + len / 2); break;
+            }
+            // colours flow along the light; the album colour is woven in
+            float shift = (float)((t * 0.25 + phase) % 1.0);
+            Color Col(int i) => Look.Mix(Gem[(i + (int)(shift * 4)) % 4], c1, 0.3f);
+            var cb = new ColorBlend
+            {
+                Positions = new[] { 0f, 0.2f, 0.5f, 0.8f, 1f },
+                Colors = new[] { Color.FromArgb(0, Col(0)), Col(1), Col(2), Col(3), Color.FromArgb(0, Col(0)) },
+            };
+            var passes = new (float w, float a)[] { (90 * k, 0.07f), (46 * k, 0.13f), (20 * k, 0.28f), (7, 0.6f + 0.4f * neon), (2.2f, 0.9f) };
+            foreach (var (w, al) in passes)
+            {
+                using var br = new LinearGradientBrush(a, b, Color.Black, Color.Black) { InterpolationColors = cb };
+                var blend = new ColorBlend { Positions = cb.Positions, Colors = cb.Colors.Select(c => Color.FromArgb((int)(c.A * al * Math.Clamp(0.45f + k, 0, 1)), Look.Mix(c, Color.White, neon * 0.25f))).ToArray() };
+                br.InterpolationColors = blend;
+                using var p = new Pen(br, Math.Max(1, w * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawLine(p, a, b);
+            }
+        }
+        Glow(3, eL, 0.0); Glow(1, eR, 2.1); Glow(0, eT, 4.2); Glow(2, eB, 1.3);
+    }
+
+    void DrawClock(Graphics g, int W)
+    {
+        var now = DateTime.Now;
+        using (var fd = Theme.Current.MakeFont(11.5f * s, FontStyle.Bold)) using (var b = new SolidBrush(Color.FromArgb(150, 255, 255, 255)))
+            g.DrawString(Spaced(now.ToString("dddd  ·  d MMMM").ToUpperInvariant()), fd, b, new RectangleF(0, 38 * s, W, 20 * s), new StringFormat { Alignment = StringAlignment.Center });
+        using var fc = ClockFont(92);
+        string time = now.ToString("h:mm");
+        using (var glow = new SolidBrush(Color.FromArgb(28, c1))) g.DrawString(time, fc, glow, new RectangleF(2 * s, 54 * s, W, 110 * s), new StringFormat { Alignment = StringAlignment.Center });
+        using (var b = new SolidBrush(Color.FromArgb(240, 255, 255, 255))) g.DrawString(time, fc, b, new RectangleF(0, 52 * s, W, 110 * s), new StringFormat { Alignment = StringAlignment.Center });
+    }
+    static string Spaced(string x) => string.Join("\u200A", x.ToCharArray());
+
+    // ---- the music card at the bottom, and the lyric style switcher above it ----
+    Bitmap cardArt; string cardArtFor;
+    void DrawCard(Graphics g, int W, int H, MediaInfo m, double t)
+    {
+        float cw = Math.Min(720 * s, W * 0.56f), ch = 104 * s;
+        var card = new RectangleF((W - cw) / 2, H - ch - 34 * s, cw, ch);
+        using (var path = LayeredWindow.RoundRect(card, 26 * s))
+        {
+            using (var b = new SolidBrush(Color.FromArgb(150, 12, 12, 18))) g.FillPath(b, path);
+            using (var b = new LinearGradientBrush(card, Color.FromArgb(40, c1), Color.FromArgb(10, c2), LinearGradientMode.Horizontal)) g.FillPath(b, path);
+            using var pen = new Pen(Color.FromArgb(38, 255, 255, 255), 1); g.DrawPath(pen, path);
+        }
+        // album art
+        var ar = new RectangleF(card.X + 12 * s, card.Y + 12 * s, ch - 24 * s, ch - 24 * s);
+        if (cardArtFor != m.art)
+        {
+            cardArtFor = m.art; cardArt?.Dispose(); cardArt = null;
+            try { if (m.art != null) cardArt = new Bitmap(new MemoryStream(Convert.FromBase64String(m.art[(m.art.IndexOf(',') + 1)..]))); } catch { }
+        }
+        using (var clip = LayeredWindow.RoundRect(ar, 16 * s))
+        {
+            if (cardArt != null) { var st = g.Save(); g.SetClip(clip, CombineMode.Intersect); g.DrawImage(cardArt, ar); g.Restore(st); }
+            else using (var b = new LinearGradientBrush(ar, c1, c2, 45f)) g.FillPath(b, clip);
+        }
+        // text and progress
+        float tx = ar.Right + 16 * s, bw = 34 * s, controlsW = bw * 3 + 20 * s, tw = card.Right - tx - controlsW - 22 * s;
+        var nowrap = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        using (var f = Theme.Current.MakeFont(16 * s, FontStyle.Bold)) using (var b = new SolidBrush(Color.White)) g.DrawString(m.title, f, b, new RectangleF(tx, card.Y + 16 * s, tw, 24 * s), nowrap);
+        using (var f = Theme.Current.MakeFont(12.5f * s)) using (var b = new SolidBrush(Color.FromArgb(170, 255, 255, 255))) g.DrawString(m.artist, f, b, new RectangleF(tx, card.Y + 40 * s, tw, 20 * s), nowrap);
+        float py = card.Y + 72 * s;
+        using (var b = new SolidBrush(Color.FromArgb(45, 255, 255, 255))) using (var p = LayeredWindow.RoundRect(new RectangleF(tx, py, tw, 4 * s), 2 * s)) g.FillPath(b, p);
+        if (m.duration > 0)
+        {
+            float frac = (float)Math.Clamp(m.LivePosition / m.duration, 0, 1);
+            using (var b = new LinearGradientBrush(new RectangleF(tx, py, tw, 4 * s), Look.Mix(c1, Color.White, 0.3f), Look.Mix(c2, Color.White, 0.3f), LinearGradientMode.Horizontal))
+            using (var p = LayeredWindow.RoundRect(new RectangleF(tx, py, Math.Max(4 * s, tw * frac), 4 * s), 2 * s)) g.FillPath(b, p);
+            using var f = Theme.Current.MakeFont(10.5f * s); using var tb = new SolidBrush(Color.FromArgb(140, 255, 255, 255));
+            static string T(double sec) => $"{(int)(sec / 60)}:{(int)(sec % 60):00}";
+            g.DrawString(T(m.LivePosition), f, tb, tx, py + 7 * s);
+            g.DrawString(T(m.duration), f, tb, new RectangleF(tx, py + 7 * s, tw, 16 * s), new StringFormat { Alignment = StringAlignment.Far });
+        }
+        // controls
+        float bx = card.Right - controlsW - 14 * s, by = card.Y + (ch - bw) / 2;
+        void Btn(int i, string icon, string cmd, bool main)
+        {
+            var r = new RectangleF(bx + i * (bw + 10 * s), by, bw, bw);
+            using (var b = new SolidBrush(main ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(r.Contains(lastMouse) ? 50 : 22, 255, 255, 255))) g.FillEllipse(b, r);
+            Icons.Draw(g, icon, RectangleF.Inflate(r, -bw * 0.3f, -bw * 0.3f), main ? Color.FromArgb(255, 18, 18, 24) : Color.White);
+            hits.Add((r, () => App.Media.Command(cmd)));
+        }
+        Btn(0, Icons.Prev, "prev", false); Btn(1, m.playing ? Icons.Pause : Icons.Play, "toggle", true); Btn(2, Icons.Next, "next", false);
+
+        // lyric styles, like the options on a story
+        using var cf = Theme.Current.MakeFont(11.5f * s, FontStyle.Bold);
+        float totalW = 0; var widths = Styles.Select(st => g.MeasureString(st.name, cf).Width + 26 * s).ToArray();
+        totalW = widths.Sum() + 8 * s * (Styles.Length - 1);
+        float x = (W - totalW) / 2, y = card.Y - 42 * s;
+        for (int i = 0; i < Styles.Length; i++)
+        {
+            var (key, name) = Styles[i];
+            var r = new RectangleF(x, y, widths[i], 28 * s);
+            bool on = key == Style, hot = r.Contains(lastMouse);
+            using (var p = LayeredWindow.RoundRect(r, 14 * s))
+            {
+                using (var b = new SolidBrush(on ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(hot ? 60 : 30, 255, 255, 255))) g.FillPath(b, p);
+                if (!on) using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255), 1)) g.DrawPath(pen, p);
+            }
+            using (var b = new SolidBrush(on ? Color.FromArgb(255, 18, 18, 24) : Color.FromArgb(220, 255, 255, 255)))
+                g.DrawString(name, cf, b, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            string k = key; hits.Add((r, () => SetStyle(k)));
+            x += widths[i] + 8 * s;
+        }
+        using (var f = Theme.Current.MakeFont(10 * s)) using (var b = new SolidBrush(Color.FromArgb(80, 255, 255, 255)))
+            g.DrawString("Esc hide (music keeps playing)  ·  Space play/pause  ·  ← → skip  ·  Tab or 1–6 lyric style", f, b, new RectangleF(0, H - 24 * s, W, 16 * s), new StringFormat { Alignment = StringAlignment.Center });
     }
 
     void Center(Graphics g, string text, float px, int alpha, float y, bool bold)
@@ -350,51 +456,194 @@ public class MusicWindow : Form
         return lay;
     }
 
-    void DrawLyrics(Graphics g, double pos, int W, int H)
+    // ---- lyrics: the line being sung, and how far into it we are ----
+    (int idx, double wordsF, string[] words) Now(double pos)
     {
         int idx = -1;
         for (int i = 0; i < lines.Count; i++) { if (lines[i].Time <= pos) idx = i; else break; }
-        if (idx < 0) { Center(g, "♪", 40, 160, H / 2f - 30 * s, false); return; }
+        if (idx < 0) return (-1, 0, null);
+        var words = lines[idx].Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         double end = idx + 1 < lines.Count ? lines[idx + 1].Time : lines[idx].Time + 5;
-        double lineLen = Math.Min(end - lines[idx].Time, 7);
-        double progress = lineLen <= 0 ? 1 : (pos - lines[idx].Time) / lineLen;
-        DrawLine(g, idx, progress, 1, W, H);
+        double len = Math.Min(end - lines[idx].Time, 7);
+        double prog = len <= 0 ? 1 : Math.Clamp((pos - lines[idx].Time) / len, 0, 1);
+        return (idx, prog * words.Length, words);
+    }
+
+    string LineText(int i) => i >= 0 && i < lines.Count ? lines[i].Text : "";
+
+    void DrawLyrics(Graphics g, double pos, RectangleF area)
+    {
+        var (idx, wf, words) = Now(pos);
+        if (idx < 0 || words.Length == 0) { Center(g, "♪", 40, 150, area.Y + area.Height / 2 - 30 * s, false); return; }
+        int shown = Math.Clamp((int)Math.Floor(wf) + 1, 1, words.Length);
+        switch (Style)
+        {
+            case "spotlight": Spotlight(g, area, idx, words, wf); break;
+            case "typewriter": Typewriter(g, area, idx, words, shown); break;
+            case "stack": Stack(g, area, words, shown, wf); break;
+            case "flow": DrawLine(g, idx, wf / Math.Max(1, words.Length), 1, (int)area.Width, (int)area.Height, area); break;
+            case "minimal": Minimal(g, area, words, shown, wf); break;
+            default: Reel(g, area, idx, words, shown, wf); break;
+        }
         foreach (var k in layouts.Keys.Where(k => k < idx - 1 || k > idx + 1).ToList()) layouts.Remove(k);
     }
 
-    void DrawLine(Graphics g, int idx, double progress, double fade, int W, int H)
+    /// <summary>The reel look: sung words become points joined by thin lines; the word being sung is big, with a ring.</summary>
+    void Reel(Graphics g, RectangleF area, int idx, string[] words, int shown, double wf)
     {
-        string text = lines[idx].Text;
-        if (string.IsNullOrWhiteSpace(text)) { if (fade >= 1) Center(g, "♪", 40, 160, H / 2f - 30 * s, false); return; }
-        if (!layouts.TryGetValue(idx, out var lay)) layouts[idx] = lay = MakeLayout(g, idx, W, H);
-        int n = lay.Words.Length;
-        bool done = progress >= double.MaxValue / 2;
-        double wordsF = done ? n : Math.Clamp(progress * n, 0, n);
-        int shown = done ? n : Math.Clamp((int)Math.Floor(wordsF) + 1, 1, n);
-        int a = (int)(255 * fade);
-        if (a <= 2) return;
-        // only the words already sung are on screen; the next one appears when it's sung
+        int n = words.Length;
+        var rnd = new Random(idx * 7919 + n);
+        var pts = new PointF[n];
+        float left = area.X + area.Width * 0.08f, right = area.Right - area.Width * 0.08f, mid = area.Y + area.Height * 0.5f;
+        for (int i = 0; i < n; i++)
+        {
+            float x = n == 1 ? area.X + area.Width / 2 : left + (right - left) * i / (n - 1);
+            x += (float)(rnd.NextDouble() - 0.5) * (right - left) / Math.Max(2, n) * 0.5f;
+            float y = mid + (float)(Math.Sin(i * 1.3 + idx) * area.Height * 0.16 + (rnd.NextDouble() - 0.5) * area.Height * 0.12);
+            pts[i] = new PointF(x, y);
+        }
+        using (var pen = new Pen(Color.FromArgb(120, 255, 255, 255), 1.1f * s)) for (int i = 1; i < shown; i++) g.DrawLine(pen, pts[i - 1], pts[i]);
+        using var small = Theme.Current.MakeFont(14 * s);
+        using var big = Theme.Current.MakeFont(48 * s, FontStyle.Bold);
+        using var dot = new SolidBrush(Color.FromArgb(230, 255, 255, 255));
         for (int i = 0; i < shown; i++)
         {
-            bool current = !done && i == shown - 1;
-            float age = current ? (float)Math.Clamp((wordsF - i) * 3, 0, 1) : 1;   // quick fade-in as it's sung
-            float pop = current ? 1 + 0.06f * (1 - age) : 1;
-            int wa = (int)((current ? a : a * 225 / 255) * (0.25f + 0.75f * age));
+            var p = pts[i];
+            g.FillEllipse(dot, p.X - 2.6f * s, p.Y - 2.6f * s, 5.2f * s, 5.2f * s);
+            if (i == shown - 1)
+            {
+                float age = (float)Math.Clamp((wf - i) * 3, 0, 1);
+                float rr = (14 + 4 * (1 - age)) * s;
+                using (var ring = new Pen(Color.FromArgb((int)(200 * age + 55), 255, 255, 255), 1.4f * s))
+                { g.DrawEllipse(ring, p.X - rr, p.Y - rr, rr * 2, rr * 2); g.DrawLine(ring, p.X - rr * 1.6f, p.Y, p.X + rr * 1.6f, p.Y); g.DrawLine(ring, p.X, p.Y - rr * 1.6f, p.X, p.Y + rr * 1.6f); }
+                var sz = g.MeasureString(words[i], big);
+                float tx = Math.Clamp(p.X - sz.Width / 2, area.X, area.Right - sz.Width), ty = p.Y + 22 * s;
+                using (var glow = new SolidBrush(Color.FromArgb(40, c1))) g.DrawString(words[i], big, glow, tx + 2 * s, ty + 2 * s);
+                using var wb = new SolidBrush(Color.FromArgb((int)(255 * (0.3f + 0.7f * age)), 255, 255, 255));
+                g.DrawString(words[i], big, wb, tx, ty);
+            }
+            else
+            {
+                using var wb = new SolidBrush(Color.FromArgb(185, 255, 255, 255));
+                g.DrawString(words[i], small, wb, p.X + 6 * s, p.Y - 22 * s);
+            }
+        }
+    }
+
+    /// <summary>Centre stage: the whole line, big, lighting up word by word; the lines around it are soft.</summary>
+    void Spotlight(Graphics g, RectangleF area, int idx, string[] words, double wf)
+    {
+        using var big = Theme.Current.MakeFont(46 * s, FontStyle.Bold);
+        using var side = Theme.Current.MakeFont(20 * s);
+        float maxW = area.Width * 0.8f, gap = 14 * s;
+        var widths = words.Select(w => g.MeasureString(w, big, PointF.Empty, Tight).Width).ToArray();
+        var rows = new List<List<int>> { new() }; float rw = 0;
+        for (int i = 0; i < words.Length; i++)
+        {
+            if (rw > 0 && rw + gap + widths[i] > maxW) { rows.Add(new()); rw = 0; }
+            rows[^1].Add(i); rw += (rw > 0 ? gap : 0) + widths[i];
+        }
+        float lh = 62 * s, total = rows.Count * lh, y = area.Y + (area.Height - total) / 2;
+        using (var pb = new SolidBrush(Color.FromArgb(80, 255, 255, 255)))
+            g.DrawString(LineText(idx - 1), side, pb, new RectangleF(area.X, y - 50 * s, area.Width, 30 * s), new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+        foreach (var row in rows)
+        {
+            float w = row.Sum(i => widths[i]) + gap * (row.Count - 1), x = area.X + (area.Width - w) / 2;
+            foreach (var i in row)
+            {
+                float lit = (float)Math.Clamp(wf - i, 0, 1);
+                using var b = new SolidBrush(Color.FromArgb((int)(70 + 185 * lit), 255, 255, 255));
+                g.DrawString(words[i], big, b, x, y, Tight);
+                x += widths[i] + gap;
+            }
+            y += lh;
+        }
+        using (var nb = new SolidBrush(Color.FromArgb(55, 255, 255, 255)))
+            g.DrawString(LineText(idx + 1), side, nb, new RectangleF(area.X, y + 16 * s, area.Width, 30 * s), new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+    }
+
+    /// <summary>Typed out as it's sung, with a blinking cursor.</summary>
+    void Typewriter(Graphics g, RectangleF area, int idx, string[] words, int shown)
+    {
+        Font F(float px) { try { return new Font("Consolas", px * s, FontStyle.Regular, GraphicsUnit.Pixel); } catch { return Theme.Current.MakeFont(px * s); } }
+        using var f = F(40); using var fp = F(18);
+        float x = area.X + area.Width * 0.06f, y = area.Y + area.Height * 0.42f;
+        using (var pb = new SolidBrush(Color.FromArgb(85, 255, 255, 255))) g.DrawString(LineText(idx - 1), fp, pb, new RectangleF(x, y - 40 * s, area.Width * 0.88f, 26 * s), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+        string text = string.Join(" ", words.Take(shown));
+        bool blink = DateTime.Now.Millisecond < 550;
+        var box = new RectangleF(x, y, area.Width * 0.88f, area.Height * 0.55f);
+        using (var b = new SolidBrush(Color.FromArgb(245, 255, 255, 255))) g.DrawString(text + (blink ? "▍" : " "), f, b, box);
+        using (var ab = new SolidBrush(Color.FromArgb(160, c1))) g.FillRectangle(ab, x, y - 8 * s, 34 * s, 3 * s);
+    }
+
+    /// <summary>Stacked words, one per row, the newest on a colour highlight, like a story sticker.</summary>
+    void Stack(Graphics g, RectangleF area, string[] words, int shown, double wf)
+    {
+        int from = Math.Max(0, shown - 5);
+        float y = area.Y + area.Height * 0.12f, cx = area.X + area.Width / 2;
+        for (int i = from; i < shown; i++)
+        {
+            bool cur = i == shown - 1;
+            float px = cur ? 64 : (i % 2 == 0 ? 34 : 42);
+            using var f = Theme.Current.MakeFont(px * s, FontStyle.Bold);
+            string w = words[i].ToUpperInvariant();
+            var sz = g.MeasureString(w, f, PointF.Empty, Tight);
+            var r = new RectangleF(cx - sz.Width / 2 - 14 * s, y, sz.Width + 28 * s, sz.Height + 8 * s);
+            if (cur)
+            {
+                float age = (float)Math.Clamp((wf - i) * 3, 0, 1);
+                using var p = LayeredWindow.RoundRect(r, 10 * s);
+                using var hb = new SolidBrush(Color.FromArgb((int)(230 * Math.Max(0.4f, age)), Look.Mix(c1, Color.White, 0.1f)));
+                g.FillPath(hb, p);
+            }
+            using (var b = new SolidBrush(cur ? Color.FromArgb(255, 15, 15, 20) : Color.FromArgb(200, 255, 255, 255)))
+                g.DrawString(w, f, b, r, new StringFormat(Tight) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            y += r.Height + 6 * s;
+        }
+    }
+
+    /// <summary>Quiet: just the line, small, fading in word by word.</summary>
+    void Minimal(Graphics g, RectangleF area, string[] words, int shown, double wf)
+    {
+        using var f = Theme.Current.MakeFont(26 * s);
+        float gap = 9 * s;
+        var widths = words.Select(w => g.MeasureString(w, f, PointF.Empty, Tight).Width).ToArray();
+        float total = widths.Sum() + gap * (words.Length - 1), x = area.X + (area.Width - Math.Min(total, area.Width)) / 2, y = area.Y + area.Height / 2 - 16 * s;
+        for (int i = 0; i < shown; i++)
+        {
+            float age = (float)Math.Clamp((wf - i) * 2, 0, 1);
+            using var b = new SolidBrush(Color.FromArgb((int)(240 * Math.Max(0.15f, age)), 255, 255, 255));
+            g.DrawString(words[i], f, b, x, y + (1 - age) * 8 * s, Tight);
+            x += widths[i] + gap;
+        }
+    }
+
+    void DrawLine(Graphics g, int idx, double progress, double fade, int W, int H, RectangleF area)
+    {
+        string text = lines[idx].Text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (!layouts.TryGetValue(idx, out var lay)) layouts[idx] = lay = MakeLayout(g, idx, (int)area.Width, (int)area.Height);
+        int n = lay.Words.Length;
+        double wordsF = Math.Clamp(progress * n, 0, n);
+        int shown = Math.Clamp((int)Math.Floor(wordsF) + 1, 1, n);
+        var st0 = g.Save();
+        g.TranslateTransform(area.X, area.Y);
+        for (int i = 0; i < shown; i++)
+        {
+            bool current = i == shown - 1;
+            float age = current ? (float)Math.Clamp((wordsF - i) * 3, 0, 1) : 1;
+            int wa = (int)((current ? 255 : 225) * (0.25f + 0.75f * age));
             var st = g.Save();
             g.TranslateTransform(lay.Pos[i].X, lay.Pos[i].Y);
             g.RotateTransform(lay.Angle[i]);
-            g.ScaleTransform(pop, pop);
             using var f = Theme.Current.MakeFont(lay.Size[i], FontStyle.Bold);
             var box = new RectangleF(-800 * s, -150 * s, 1600 * s, 300 * s);
             var sf = (StringFormat)Tight.Clone(); sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
-            if (current)
-                for (int k = 3; k >= 1; k--)
-                    using (var glow = new SolidBrush(Color.FromArgb(wa / 8, c1))) g.DrawString(lay.Words[i], f, glow, new RectangleF(box.X + k * s, box.Y + k * s, box.Width, box.Height), sf);
-            var col = current ? Look.Mix(Color.White, c1, 0.18f) : Color.White;
-            using (var wb = new SolidBrush(Color.FromArgb(wa, col))) g.DrawString(lay.Words[i], f, wb, box, sf);
+            using (var wb = new SolidBrush(Color.FromArgb(wa, current ? Look.Mix(Color.White, c1, 0.18f) : Color.White))) g.DrawString(lay.Words[i], f, wb, box, sf);
             sf.Dispose();
             g.Restore(st);
         }
+        g.Restore(st0);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
