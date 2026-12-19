@@ -100,7 +100,7 @@ public class LayeredWindow : Form
                 case ABN_FULLSCREENAPP:
                     bool full = m.LParam != IntPtr.Zero;
                     // Windows also reports the desktop itself as "full screen" when it gets focus; ignore that.
-                    if (full) { string c = ClassOf(GetForegroundWindow()); if (c == "Progman" || c == "WorkerW") break; }
+                    if (full) { var fgw = GetForegroundWindow(); string c = ClassOf(fgw); if (c == "Progman" || c == "WorkerW") break; if (IsZoomed(fgw)) full = false; /* a maximised app is not full screen */ }
                     FullscreenAppChanged?.Invoke(full);
                     break;
             }

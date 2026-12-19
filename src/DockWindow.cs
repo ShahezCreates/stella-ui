@@ -599,6 +599,8 @@ public class DockWindow : LayeredWindow
         bool atEdge = cursor.Y >= scr.Bottom - 2 && cursor.X >= plate.Left - 40 * s && cursor.X <= plate.Right + 40 * s;
         if (atEdge || (overDock && slide < 0.5f) || preview.Visible || menuOpen) revealUntil = DateTime.Now.AddMilliseconds(500);
         float target = covered && DateTime.Now > revealUntil ? 1 : 0;
+        // coming up over an app: jump above it, even apps that pin themselves "always on top"
+        if (target == 0 && slide >= 0.99f) SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if (slide != target)
         {
             slide = Theme.Current.Animations ? slide + (target - slide) * 0.22f : target;

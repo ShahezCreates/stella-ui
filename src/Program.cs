@@ -272,7 +272,7 @@ public static class App
             if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd") return false;
             Native.GetWindowThreadProcessId(fg, out uint pid);
             if (pid == (uint)Environment.ProcessId) return false;
-            if (!Native.IsWindowVisible(fg) || Native.IsIconic(fg) || !Native.GetWindowRect(fg, out var r)) return false;
+            if (!Native.IsWindowVisible(fg) || Native.IsIconic(fg) || Native.IsZoomed(fg) || !Native.GetWindowRect(fg, out var r)) return false;
             var b = Screen.FromHandle(fg).Bounds;
             return r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom
                 && (Native.GetStyle(fg) & Native.WS_CAPTION) != Native.WS_CAPTION;
