@@ -18,7 +18,7 @@ public class CenterWindow : LayeredWindow
     internal static readonly (string key, string label, string icon)[] Tabs =
     {
         ("home", "Home", Icons.Home), ("ai", "AI", Icons.Star), ("clock", "Clock", Icons.Clock), ("settings", "Settings", Icons.Gear),
-        ("volume", "Volume", Icons.Speaker), ("browser", "Browser", Icons.Globe), ("claude", "Claude", Icons.Chat),
+        ("volume", "Volume", Icons.Speaker), ("apps", "Apps", Icons.Grid), ("browser", "Browser", Icons.Globe), ("claude", "Claude", Icons.Chat),
     };
 
     readonly Timer stateTimer = new() { Interval = 1000 };
@@ -36,6 +36,7 @@ public class CenterWindow : LayeredWindow
     // Wi-Fi and Bluetooth lists
     List<WifiNetworks.Net> nets; List<BluetoothDevices.Dev> btDevs; bool listLoading; string listMsg; int listScroll;
     WifiNetworks.Net pwFor; string busyName;
+    List<RunningApps.App> running; DateTime runningAt; string confirmKey; DateTime confirmAt; bool runningLoading;
 
     bool? wifiOn, btOn, micMuted, airplane, night, saver; string netName; DateTime radiosAt;
     (float level, bool muted)? speaker; int? brightness; float? micLevel;
@@ -56,7 +57,7 @@ public class CenterWindow : LayeredWindow
         MouseMove += (_, e) => { mouse = e.Location; if (dragSlider >= 0) Drag(e.X); else if (HitIndex(e.Location) != hotHit) { hotHit = HitIndex(e.Location); Render(); } };
         MouseUp += OnUp;
         MouseLeave += (_, _) => { mouse = new PointF(-1, -1); hotHit = -1; Render(); };
-        MouseWheel += (_, e) => { if (tab == "home" || tab == "volume") Nudge(e.Delta); else if (tab is "wifi" or "bt") { listScroll = Math.Max(0, listScroll + (e.Delta > 0 ? -1 : 1)); Render(); } };
+        MouseWheel += (_, e) => { if (tab == "home" || tab == "volume") Nudge(e.Delta); else if (tab is "wifi" or "bt" or "apps") { listScroll = Math.Max(0, listScroll + (e.Delta > 0 ? -1 : 1)); Render(); } };
         KeyPreview = true;
         KeyDown += OnKeyDown;
         KeyPress += OnKeyPress;
@@ -164,6 +165,7 @@ public class CenterWindow : LayeredWindow
         micMuted = AudioControl.MicMuted();
         micLevel = AudioControl.MicLevel();
         if (tab == "volume") appVols = AppVolumes.List();
+        if (tab == "apps" && (DateTime.Now - runningAt).TotalSeconds > 2) LoadRunning();
         if (first || (DateTime.Now - radiosAt).TotalSeconds > 4)
         {
             radiosAt = DateTime.Now;
@@ -180,6 +182,7 @@ public class CenterWindow : LayeredWindow
         if (tab == "volume") { appVols = AppVolumes.List(); }
         if (tab == "wifi") { listScroll = 0; pwFor = null; input["wifi"] = ""; LoadWifi(true); }
         if (tab == "bt") { listScroll = 0; LoadBt(); }
+        if (tab == "apps") { listScroll = 0; LoadRunning(); }
         stateTimer.Interval = tab == "clock" && Clocks.StopwatchRunning ? 100 : 1000;
         Render();
     }
@@ -342,6 +345,7 @@ public class CenterWindow : LayeredWindow
                 case "claude": DrawClaude(g, body); break;
                 case "wifi": DrawWifi(g, body); break;
                 case "bt": DrawBt(g, body); break;
+                case "apps": DrawApps(g, body); break;
             }
         }
         SetBitmap(bmp, Location);
@@ -888,6 +892,77 @@ public class CenterWindow : LayeredWindow
             if (d.Connected) using (var b = new SolidBrush(Theme.Current.AccentColor)) g.FillEllipse(b, row.X + 4 * s, row.Y + row.Height / 2 - 3 * s, 6 * s, 6 * s);
         }
         if (btDevs.Count > max) Txt(g, $"Scroll for more ({btDevs.Count} devices)", 10.5f, new RectangleF(list.X, list.Bottom - 2 * s, list.Width - 8 * s, 16 * s), 130, false, new StringFormat(NoWrap) { Alignment = StringAlignment.Far });
+    }
+
+    // ---------------- running apps ----------------
+    async void LoadRunning()
+    {
+        if (runningLoading) return;
+        runningLoading = true; runningAt = DateTime.Now;
+        try { running = await System.Threading.Tasks.Task.Run(RunningApps.List); } catch { }
+        runningLoading = false;
+        if (Visible && tab == "apps") Render();
+    }
+
+    void SmallBtn(Graphics g, RectangleF r, string label, bool danger, Action click)
+    {
+        var t = Theme.Current; bool hot = Hot(r);
+        var c = danger ? Color.FromArgb(255, 235, 80, 75) : t.AccentColor;
+        using (var p = RoundRect(r, r.Height / 2)) using (var b = new SolidBrush(hot ? c : Color.FromArgb(danger ? 60 : 50, c))) g.FillPath(b, p);
+        Txt(g, label, 11, r, 255, true, Center, hot ? Color.White : t.TextColor);
+        hits.Add((r, click));
+    }
+
+    void DrawApps(Graphics g, RectangleF r)
+    {
+        var t = Theme.Current;
+        if (running == null) { Txt(g, "Looking at what's running…", 13, new RectangleF(r.X + 4 * s, r.Y + 4 * s, r.Width, 20 * s), 170); return; }
+        int open = running.Count(a => !a.Background), bg = running.Count - open;
+        double mem = running.Sum(a => a.MemMB);
+        Txt(g, $"{open} open  ·  {bg} in the background  ·  {mem / 1024:0.0} GB in use", 12.5f, new RectangleF(r.X + 4 * s, r.Y, r.Width - 200 * s, 22 * s), 200, true, new StringFormat(NoWrap) { LineAlignment = StringAlignment.Center });
+        float cx = r.Right - 130 * s;
+        Chip(g, ref cx, r.Y - 3 * s, "Task Manager", false, () => Open("taskmgr.exe"));
+        var list = new RectangleF(r.X, r.Y + 28 * s, r.Width, r.Bottom - r.Y - 28 * s);
+        Card(g, list);
+        // rows: a heading row before each group
+        var rows = new List<(string head, RunningApps.App app)>();
+        if (open > 0) rows.Add(("Open apps", null));
+        rows.AddRange(running.Where(a => !a.Background).Select(a => ((string)null, a)));
+        if (bg > 0) rows.Add(("Running in the background", null));
+        rows.AddRange(running.Where(a => a.Background).Select(a => ((string)null, a)));
+        float rowH = 40 * s; int max = Math.Max(1, (int)((list.Height - 8 * s) / rowH));
+        listScroll = Math.Min(listScroll, Math.Max(0, rows.Count - max));
+        if (confirmKey != null && (DateTime.Now - confirmAt).TotalSeconds > 4) confirmKey = null;
+        for (int i = 0; i < Math.Min(max, rows.Count - listScroll); i++)
+        {
+            var (head, a) = rows[i + listScroll];
+            var row = new RectangleF(list.X + 10 * s, list.Y + 4 * s + i * rowH, list.Width - 20 * s, rowH);
+            if (head != null) { Heading(g, head, row.X, row.Y + rowH / 2 - 4 * s, row.Width); continue; }
+            var ic = RunningApps.IconOf(a);
+            var ir = new RectangleF(row.X + 2 * s, row.Y + rowH / 2 - 11 * s, 22 * s, 22 * s);
+            if (ic != null) g.DrawImage(ic, ir); else Icons.Draw(g, Icons.Grid, ir, t.TextColor);
+            Txt(g, a.Name, 12.5f, new RectangleF(row.X + 34 * s, row.Y, row.Width - 330 * s, rowH), 240, true, new StringFormat(NoWrap) { LineAlignment = StringAlignment.Center });
+            string detail = $"{(a.MemMB >= 1024 ? $"{a.MemMB / 1024:0.0} GB" : $"{a.MemMB:0} MB")}  ·  {a.Cpu:0}% CPU" + (a.Pids.Count > 1 ? $"  ·  {a.Pids.Count} parts" : "");
+            Txt(g, detail, 11, new RectangleF(row.Right - 300 * s, row.Y, 140 * s, rowH), 160, false, new StringFormat(NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center });
+            var app = a;
+            float by = row.Y + rowH / 2 - 12 * s;
+            if (!a.Background) SmallBtn(g, new RectangleF(row.Right - 150 * s, by, 64 * s, 24 * s), "Switch", false, () => { HidePanel(); RunningApps.SwitchTo(app); });
+            bool confirming = confirmKey == a.Key;
+            string closeLabel = confirming ? (a.Background ? "Sure? End" : "Sure? Force") : a.Background ? "End" : "Close";
+            SmallBtn(g, new RectangleF(row.Right - 80 * s, by, 78 * s, 24 * s), closeLabel, true, () =>
+            {
+                if (!app.Background && !confirming)
+                {
+                    // ask nicely first; a second tap within a few seconds forces it
+                    RunningApps.Close(app); confirmKey = app.Key; confirmAt = DateTime.Now;
+                }
+                else if (app.Background && !confirming) { confirmKey = app.Key; confirmAt = DateTime.Now; }
+                else { RunningApps.Kill(app); confirmKey = null; }
+                Render();
+                System.Threading.Tasks.Task.Delay(900).ContinueWith(_ => BeginInvoke(new Action(LoadRunning)));
+            });
+        }
+        if (rows.Count > max) Txt(g, "Scroll for more", 10.5f, new RectangleF(list.X, list.Bottom - 2 * s, list.Width - 8 * s, 16 * s), 130, false, new StringFormat(NoWrap) { Alignment = StringAlignment.Far });
     }
 
     void DrawVolume(Graphics g, RectangleF r)
