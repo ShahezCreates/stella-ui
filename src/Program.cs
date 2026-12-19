@@ -238,6 +238,7 @@ public static class App
         DeskWidgets.Apply();
         if (Settings.HelloOnStart) try { new HelloWindow().Play(); } catch (Exception ex) { LogError(ex); }
         await Weather.RefreshAsync();
+        Updater.CheckQuietly(tray);
 
         if (!Settings.SeenWelcome)
         {

@@ -190,6 +190,7 @@ public static class MenuBuilder
         win.DropDownItems.Add("Task Manager", null, (_, _) => Open("taskmgr.exe"));
         win.DropDownItems.Add("Lock screen", null, (_, _) => Native.LockWorkStation());
         m.Items.Add(new ToolStripSeparator());
+        m.Items.Add($"Check for updates  (you have {Updater.CurrentText})", null, (_, _) => _ = Updater.InstallAsync());
         m.Items.Add("Turn off Stella UI", null, (_, _) => App.Quit());
         return m;
     }
