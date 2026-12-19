@@ -4,8 +4,14 @@ $ErrorActionPreference = "Stop"
 $repo = Join-Path $env:LOCALAPPDATA "StellaUI\updates"
 if (!(Test-Path (Join-Path $repo ".git"))) {
     git clone --depth 1 --branch dist https://github.com/ShahezCreates/stella-ui.git $repo
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't reach GitHub to download Stella UI. Check your internet and run this again." }
 } else {
-    git -C $repo fetch --depth 1 origin dist
+    $ok = $false
+    for ($t = 1; $t -le 4 -and -not $ok; $t++) {
+        git -C $repo fetch --depth 1 origin dist
+        if ($LASTEXITCODE -eq 0) { $ok = $true } else { Write-Host "Download failed, retrying ($t/4)..."; Start-Sleep -Seconds (2 * $t) }
+    }
+    if (-not $ok) { throw "Couldn't reach GitHub to download the update. Check your internet and run this again." }
     git -C $repo reset --hard FETCH_HEAD
     git -C $repo clean -fd
 }

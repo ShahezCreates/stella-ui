@@ -32,7 +32,10 @@ public class CenterWindow : LayeredWindow
     bool closing, animIn;
     PointF mouse = new(-1, -1);
     string tab = "home";
-    readonly Dictionary<string, string> input = new() { ["ai"] = "", ["browser"] = "", ["claude"] = "" };
+    readonly Dictionary<string, string> input = new() { ["ai"] = "", ["browser"] = "", ["claude"] = "", ["wifi"] = "" };
+    // Wi-Fi and Bluetooth lists
+    List<WifiNetworks.Net> nets; List<BluetoothDevices.Dev> btDevs; bool listLoading; string listMsg; int listScroll;
+    WifiNetworks.Net pwFor; string busyName;
 
     bool? wifiOn, btOn, micMuted, airplane, night, saver; string netName; DateTime radiosAt;
     (float level, bool muted)? speaker; int? brightness; float? micLevel;
@@ -53,7 +56,7 @@ public class CenterWindow : LayeredWindow
         MouseMove += (_, e) => { mouse = e.Location; if (dragSlider >= 0) Drag(e.X); else if (HitIndex(e.Location) != hotHit) { hotHit = HitIndex(e.Location); Render(); } };
         MouseUp += OnUp;
         MouseLeave += (_, _) => { mouse = new PointF(-1, -1); hotHit = -1; Render(); };
-        MouseWheel += (_, e) => { if (tab == "home" || tab == "volume") Nudge(e.Delta); };
+        MouseWheel += (_, e) => { if (tab == "home" || tab == "volume") Nudge(e.Delta); else if (tab is "wifi" or "bt") { listScroll = Math.Max(0, listScroll + (e.Delta > 0 ? -1 : 1)); Render(); } };
         KeyPreview = true;
         KeyDown += OnKeyDown;
         KeyPress += OnKeyPress;
@@ -175,6 +178,8 @@ public class CenterWindow : LayeredWindow
     {
         if (tab == "ai" && stellaOnline != true) _ = CheckStella();
         if (tab == "volume") { appVols = AppVolumes.List(); }
+        if (tab == "wifi") { listScroll = 0; pwFor = null; input["wifi"] = ""; LoadWifi(nets == null); }
+        if (tab == "bt") { listScroll = 0; LoadBt(); }
         stateTimer.Interval = tab == "clock" && Clocks.StopwatchRunning ? 100 : 1000;
         Render();
     }
@@ -214,7 +219,7 @@ public class CenterWindow : LayeredWindow
         if (i >= 0) hits[i].a();
     }
 
-    bool Typing => input.ContainsKey(tab);
+    bool Typing => input.ContainsKey(tab) && (tab != "wifi" || pwFor != null);
 
     void OnKeyDown(object sender, KeyEventArgs e)
     {
@@ -253,6 +258,7 @@ public class CenterWindow : LayeredWindow
                 input[tab] = "";
                 break;
             case "claude": Open("https://claude.ai/new?q=" + Uri.EscapeDataString(q)); input[tab] = ""; break;
+            case "wifi": if (pwFor != null) { var n = pwFor; string pw = input["wifi"]; input["wifi"] = ""; pwFor = null; JoinWifi(n, pw); } break;
         }
     }
 
@@ -334,6 +340,8 @@ public class CenterWindow : LayeredWindow
                 case "volume": DrawVolume(g, body); break;
                 case "browser": DrawBrowser(g, body); break;
                 case "claude": DrawClaude(g, body); break;
+                case "wifi": DrawWifi(g, body); break;
+                case "bt": DrawBt(g, body); break;
             }
         }
         SetBitmap(bmp, Location);
@@ -461,8 +469,8 @@ public class CenterWindow : LayeredWindow
             using (var b = new SolidBrush(t.Ink(t.IsLight ? 14 : 24))) g.FillPath(b, p);
             using var pen = new Pen(Color.FromArgb(150, t.AccentColor), 1.4f * s); g.DrawPath(pen, p);
         }
-        Icons.Draw(g, key == "ai" ? Icons.Star : key == "claude" ? Icons.Chat : Icons.Search, new RectangleF(r.X + 14 * s, r.Y + r.Height / 2 - 9 * s, 18 * s, 18 * s), Color.FromArgb(200, t.TextColor));
-        string v = input[key];
+        Icons.Draw(g, key == "ai" ? Icons.Star : key == "claude" ? Icons.Chat : key == "wifi" ? Icons.Lock : Icons.Search, new RectangleF(r.X + 14 * s, r.Y + r.Height / 2 - 9 * s, 18 * s, 18 * s), Color.FromArgb(200, t.TextColor));
+        string v = key == "wifi" ? new string('•', input[key].Length) : input[key];
         var tr = new RectangleF(r.X + 42 * s, r.Y, r.Width - 92 * s, r.Height);
         var fmt = new StringFormat(NoWrap) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.None };
         if (v.Length == 0) Txt(g, placeholder, 14, tr, 120, false, fmt);
@@ -515,6 +523,19 @@ public class CenterWindow : LayeredWindow
         {
             var (icon, label, on, a, sub) = tiles[i];
             IconTile(g, new RectangleF(r.X + (tw + gap) * (i % 7), ty + (th + gap) * (i / 7), tw, th), icon, label, on, a, sub);
+        }
+        // the little arrow on Wi-Fi and Bluetooth opens their lists right here
+        for (int i = 0; i < 2; i++)
+        {
+            var tr = new RectangleF(r.X + (tw + gap) * i, ty, tw, th);
+            var cr = new RectangleF(tr.Right - 24 * s, tr.Y + 4 * s, 20 * s, 20 * s);
+            bool lit = i == 0 ? wifiOn == true : btOn == true;
+            var fg = lit ? Color.White : Theme.Current.TextColor;
+            using (var b = new SolidBrush(Color.FromArgb(Hot(cr) ? 70 : 34, fg))) g.FillEllipse(b, cr);
+            using (var p = new Pen(fg, 1.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawLines(p, new[] { new PointF(cr.X + 8.5f * s, cr.Y + 6 * s), new PointF(cr.X + 12.5f * s, cr.Y + 10 * s), new PointF(cr.X + 8.5f * s, cr.Y + 14 * s) });
+            string k = i == 0 ? "wifi" : "bt";
+            hits.Add((RectangleF.Inflate(cr, 3 * s, 3 * s), () => Switch(k)));
         }
 
         float sy = ty + (th + gap) * 2;
@@ -745,6 +766,130 @@ public class CenterWindow : LayeredWindow
     }
 
     // ---------------- Volume ----------------
+    // ---------------- Wi-Fi and Bluetooth lists ----------------
+    async void LoadWifi(bool rescan)
+    {
+        listLoading = true; Render();
+        try { nets = await WifiNetworks.ListAsync(rescan); listMsg = null; } catch { listMsg = "Couldn't read the networks."; }
+        listLoading = false; if (Visible) Render();
+    }
+
+    async void LoadBt()
+    {
+        listLoading = true; Render();
+        try { btDevs = await BluetoothDevices.ListAsync(); listMsg = null; } catch { listMsg = "Couldn't read Bluetooth devices."; }
+        listLoading = false; if (Visible) Render();
+    }
+
+    async void JoinWifi(WifiNetworks.Net n, string password = null)
+    {
+        busyName = n.Ssid; listMsg = "Connecting to " + n.Ssid + "…"; Render();
+        bool ok = await WifiNetworks.ConnectAsync(n, password);
+        busyName = null;
+        listMsg = ok ? "Connected to " + n.Ssid : n.Saved || n.Open ? "Couldn't connect to " + n.Ssid : "Couldn't connect. Check the password and try again.";
+        if (!ok && !n.Saved && !n.Open) WifiNetworks.Forget(n.Ssid);   // don't keep a wrong password
+        radiosAt = DateTime.MinValue; await RefreshState(false);
+        LoadWifi(false);
+    }
+
+    void ListHeader(Graphics g, RectangleF r, string title, bool? on, Action toggle, Action refresh, string settingsUri)
+    {
+        float x = r.X;
+        Chip(g, ref x, r.Y, "‹  Back", false, () => Switch("home"));
+        Txt(g, title, 17, new RectangleF(x + 8 * s, r.Y - 1 * s, 220 * s, 30 * s), 255, true, new StringFormat(NoWrap) { LineAlignment = StringAlignment.Center });
+        // on/off switch on the right
+        var t = Theme.Current;
+        var sw = new RectangleF(r.Right - 52 * s, r.Y + 4 * s, 44 * s, 22 * s);
+        using (var p = RoundRect(sw, sw.Height / 2)) using (var b = new SolidBrush(on == true ? t.AccentColor : t.Ink(t.IsLight ? 40 : 60))) g.FillPath(b, p);
+        float k = sw.Height - 6 * s; float kx = on == true ? sw.Right - k - 3 * s : sw.X + 3 * s;
+        using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, kx, sw.Y + 3 * s, k, k);
+        hits.Add((sw, toggle));
+        float rx = sw.X - 10 * s - 92 * s;
+        Chip(g, ref rx, r.Y, listLoading ? "Searching…" : "Refresh", false, refresh);
+        float bx = r.X; float by = r.Bottom - 30 * s;
+        Chip(g, ref bx, by, "More settings", false, () => Open(settingsUri));
+    }
+
+    void DrawWifi(Graphics g, RectangleF r)
+    {
+        ListHeader(g, r, "Wi-Fi", wifiOn, () => ToggleRadio(Windows.Devices.Radios.RadioKind.WiFi, "ms-settings:network-wifi"), () => LoadWifi(true), "ms-settings:network-wifi");
+        float y = r.Y + 40 * s;
+        if (pwFor != null)
+        {
+            Txt(g, "Password for " + pwFor.Ssid, 12, new RectangleF(r.X + 4 * s, y, r.Width, 18 * s), 200, true);
+            InputBox(g, new RectangleF(r.X, y + 20 * s, r.Width, 40 * s), "Type the password and press Enter", "wifi");
+            y += 70 * s;
+        }
+        if (listMsg != null) { Txt(g, listMsg, 12, new RectangleF(r.X + 4 * s, y, r.Width, 18 * s), 190); y += 24 * s; }
+        var list = new RectangleF(r.X, y, r.Width, r.Bottom - y - 40 * s);
+        Card(g, list);
+        if (wifiOn == false) { Txt(g, "Wi-Fi is off. Turn it on with the switch above.", 12.5f, new RectangleF(list.X + 16 * s, list.Y + 14 * s, list.Width, 20 * s), 160); return; }
+        if (nets == null || nets.Count == 0)
+        {
+            string msg = listLoading ? "Looking for networks…" : WifiNetworks.NeedsLocation ? "Windows hides nearby networks until location is allowed for desktop apps. Click here to allow it." : "No networks found. Try Refresh.";
+            var mr = new RectangleF(list.X + 16 * s, list.Y + 12 * s, list.Width - 32 * s, 40 * s);
+            Txt(g, msg, 12.5f, mr, 170, false, new StringFormat());
+            if (WifiNetworks.NeedsLocation) hits.Add((mr, () => Open("ms-settings:privacy-location")));
+            return;
+        }
+        float rowH = 42 * s; int max = Math.Max(1, (int)((list.Height - 8 * s) / rowH));
+        listScroll = Math.Min(listScroll, Math.Max(0, nets.Count - max));
+        for (int i = 0; i < Math.Min(max, nets.Count - listScroll); i++)
+        {
+            var n = nets[i + listScroll];
+            var row = new RectangleF(list.X + 6 * s, list.Y + 4 * s + i * rowH, list.Width - 12 * s, rowH - 4 * s);
+            string detail = busyName == n.Ssid ? "Connecting…" : n.Connected ? "Connected · tap to disconnect" : n.Saved ? "Saved" : n.Open ? "Open" : "Secured";
+            detail += n.Signal > 0 ? $"   {n.Signal}%" : "";
+            var net = n;
+            RowButton(g, row, Icons.Wifi, n.Ssid, () =>
+            {
+                if (net.Connected) { _ = System.Threading.Tasks.Task.Run(() => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("netsh.exe", "wlan disconnect") { CreateNoWindow = true, UseShellExecute = false })?.WaitForExit(4000)).ContinueWith(_ => BeginInvoke(new Action(() => LoadWifi(false)))); listMsg = "Disconnected"; }
+                else if (net.Saved || net.Open) JoinWifi(net);
+                else { pwFor = net; input["wifi"] = ""; listMsg = null; }
+                Render();
+            }, detail);
+            if (n.Connected) using (var b = new SolidBrush(Theme.Current.AccentColor)) g.FillEllipse(b, row.X + 4 * s, row.Y + row.Height / 2 - 3 * s, 6 * s, 6 * s);
+        }
+        if (nets.Count > max) Txt(g, $"Scroll for more ({nets.Count} networks)", 10.5f, new RectangleF(list.X, list.Bottom - 2 * s, list.Width - 8 * s, 16 * s), 130, false, new StringFormat(NoWrap) { Alignment = StringAlignment.Far });
+    }
+
+    void DrawBt(Graphics g, RectangleF r)
+    {
+        ListHeader(g, r, "Bluetooth", btOn, () => ToggleRadio(Windows.Devices.Radios.RadioKind.Bluetooth, "ms-settings:bluetooth"), LoadBt, "ms-settings:bluetooth");
+        float y = r.Y + 40 * s;
+        if (listMsg != null) { Txt(g, listMsg, 12, new RectangleF(r.X + 4 * s, y, r.Width, 18 * s), 190); y += 24 * s; }
+        var list = new RectangleF(r.X, y, r.Width, r.Bottom - y - 40 * s);
+        Card(g, list);
+        if (btOn == false) { Txt(g, "Bluetooth is off. Turn it on with the switch above.", 12.5f, new RectangleF(list.X + 16 * s, list.Y + 14 * s, list.Width, 20 * s), 160); return; }
+        if (btDevs == null || btDevs.Count == 0) { Txt(g, listLoading ? "Looking for devices…" : "No devices found. Put your device in pairing mode and press Refresh.", 12.5f, new RectangleF(list.X + 16 * s, list.Y + 14 * s, list.Width - 32 * s, 40 * s), 170, false, new StringFormat()); return; }
+        float rowH = 42 * s; int max = Math.Max(1, (int)((list.Height - 8 * s) / rowH));
+        listScroll = Math.Min(listScroll, Math.Max(0, btDevs.Count - max));
+        for (int i = 0; i < Math.Min(max, btDevs.Count - listScroll); i++)
+        {
+            var d = btDevs[i + listScroll];
+            var row = new RectangleF(list.X + 6 * s, list.Y + 4 * s + i * rowH, list.Width - 12 * s, rowH - 4 * s);
+            string detail = busyName == d.Name ? "Pairing…" : d.Connected ? "Connected" : d.Paired ? "Paired · not connected" : "Nearby · tap to pair";
+            var dev = d;
+            RowButton(g, row, Icons.Bluetooth, d.Name, async () =>
+            {
+                if (!dev.Paired)
+                {
+                    busyName = dev.Name; listMsg = "Pairing with " + dev.Name + "…"; Render();
+                    listMsg = await BluetoothDevices.PairAsync(dev); busyName = null; LoadBt();
+                }
+                else
+                {
+                    // Windows doesn't let other apps connect paired headphones and speakers, so hand over to its own page
+                    listMsg = dev.Connected ? dev.Name + " is connected" : "Windows connects paired devices itself: opening Bluetooth settings";
+                    if (!dev.Connected) Open("ms-settings:bluetooth");
+                    Render();
+                }
+            }, detail);
+            if (d.Connected) using (var b = new SolidBrush(Theme.Current.AccentColor)) g.FillEllipse(b, row.X + 4 * s, row.Y + row.Height / 2 - 3 * s, 6 * s, 6 * s);
+        }
+        if (btDevs.Count > max) Txt(g, $"Scroll for more ({btDevs.Count} devices)", 10.5f, new RectangleF(list.X, list.Bottom - 2 * s, list.Width - 8 * s, 16 * s), 130, false, new StringFormat(NoWrap) { Alignment = StringAlignment.Far });
+    }
+
     void DrawVolume(Graphics g, RectangleF r)
     {
         var t = Theme.Current;

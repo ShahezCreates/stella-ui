@@ -18,6 +18,8 @@ public class AppEntry
     public string name { get; set; }
     public string id { get; set; }      // parsing name inside shell:AppsFolder
     public string icon { get; set; }    // file name under web/icons
+    [System.Text.Json.Serialization.JsonIgnore] public string Glyph { get; set; }     // line icon for Settings pages and tools
+    [System.Text.Json.Serialization.JsonIgnore] public string Keywords { get; set; }  // other words that find it
 }
 
 /// <summary>Every app Windows knows about (the same list as Start's "All apps"),
@@ -214,6 +216,7 @@ public static class AppCatalog
 
     public static void Launch(string id)
     {
+        if (id.StartsWith("run:")) { SmartSearch.Run(id[4..]); return; }
         try { System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + id); }
         catch (Exception ex) { App.LogError(ex); }
     }

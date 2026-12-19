@@ -119,7 +119,7 @@ public class NotchWindow : LayeredWindow
     {
         var b = Screen.PrimaryScreen.Bounds;
         s = DpiScaleAt(new Point(b.Left + b.Width / 2, b.Top + 5));
-        W = (int)(420 * s); H = (int)(150 * s);
+        W = (int)(470 * s); H = (int)(150 * s);
         Bounds = new Rectangle(b.Left + (b.Width - W) / 2, b.Top, W, H);
     }
 
@@ -139,7 +139,7 @@ public class NotchWindow : LayeredWindow
         var m = App.Media.Current;
         bool eyes = App.Settings.NotchEyes;
         float cw = 300 * s, ch = 30 * s;
-        float ow = 390 * s, oh = 138 * s;
+        float ow = 450 * s, oh = 138 * s;
         float k = (float)(1 - Math.Pow(1 - openK, 3));
         float w = cw + (ow - cw) * k, h = ch + (oh - ch) * k;
         return new RectangleF((W - w) / 2, 0, w, h);
@@ -217,6 +217,15 @@ public class NotchWindow : LayeredWindow
                     using (var bp = new Pen(Color.FromArgb(200, t.TextColor), Math.Max(1, s))) using (var path = RoundRect(br, 2.5f * s)) g.DrawPath(bp, path);
                     var fc = power.PowerLineStatus == PowerLineStatus.Online ? Color.FromArgb(240, 90, 200, 120) : pct <= 20 ? Color.FromArgb(240, 240, 80, 70) : Color.FromArgb(230, t.TextColor);
                     using (var fb = new SolidBrush(fc)) g.FillRectangle(fb, br.X + 2 * s, br.Y + 2 * s, (br.Width - 4 * s) * Math.Clamp(pct / 100f, 0.06f, 1), br.Height - 4 * s);
+                    // the percentage shows while the notch is open (hovered)
+                    if (openK > 0.3f)
+                    {
+                        using var fp = t.MakeFont(11.5f * s, FontStyle.Bold);
+                        string ps = (power.PowerLineStatus == PowerLineStatus.Online ? "⚡" : "") + pct + "%";
+                        var psz = g.MeasureString(ps, fp);
+                        using var pb = new SolidBrush(Color.FromArgb((int)(255 * Math.Clamp((openK - 0.3f) / 0.4f, 0, 1)), t.TextColor));
+                        g.DrawString(ps, fp, pb, new RectangleF(x - psz.Width - 4 * s, 0, psz.Width + 4 * s, 30 * s), vc);
+                    }
                 }
             }
             if (m == null)

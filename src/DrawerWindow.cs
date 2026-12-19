@@ -132,24 +132,14 @@ public class DrawerWindow : Form
     }
 
     // ---------------- search ----------------
-    static int Score(AppEntry a, string q)
-    {
-        var n = a.name.ToLowerInvariant();
-        if (q.Length == 0) return 1;
-        if (n.StartsWith(q)) return 1000 - n.Length;
-        var words = n.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
-        if (words.Any(w => w.StartsWith(q))) return 600;
-        if (string.Concat(words.Select(w => w[0])).StartsWith(q)) return 500;
-        if (n.Contains(q)) return 300;
-        return 0;
-    }
+    static int Score(AppEntry a, string q) => SmartSearch.Score(a, q);
 
     void Filter()
     {
         string q = box.Text.Trim().ToLowerInvariant();
         calcText = Calc.TryEval(q);
         shown = stellaMode ? new List<AppEntry>() :
-            AppCatalog.Apps.Select(a => (a, sc: Score(a, q))).Where(x => x.sc > 0).OrderByDescending(x => q.Length > 0 ? x.sc : 0).ThenBy(x => q.Length > 0 ? "" : x.a.name, StringComparer.OrdinalIgnoreCase).Select(x => x.a).ToList();
+            (q.Length > 0 ? AppCatalog.Apps.Concat(SmartSearch.Extras) : AppCatalog.Apps).Select(a => (a, sc: Score(a, q))).Where(x => x.sc > 0).OrderByDescending(x => q.Length > 0 ? x.sc : 0).ThenBy(x => q.Length > 0 ? "" : x.a.name, StringComparer.OrdinalIgnoreCase).Select(x => x.a).ToList();
         sel = Math.Min(sel, Math.Max(0, shown.Count - 1));
         askSel = q.Length > 0 && calcText == null && (stellaMode || shown.Count == 0);
     }
@@ -205,7 +195,7 @@ public class DrawerWindow : Form
     {
         var m = MenuBuilder.NewMenu();
         m.Items.Add("Open", null, (_, _) => Launch(app));
-        string path = "shell:AppsFolder\\" + app.id;
+        string path = app.id.StartsWith("run:") ? app.id[4..] : "shell:AppsFolder\\" + app.id;
         bool pinned = App.Settings.DockItems.Any(d => d.Path == path);
         var pin = new ToolStripMenuItem(pinned ? "Already in the Dock" : "Add to Dock") { Enabled = !pinned };
         pin.Click += (_, _) =>
@@ -303,7 +293,7 @@ public class DrawerWindow : Form
         hits.Add((star, () => { if (box.Text.Trim().Length > 0) Ask(box.Text.Trim()); else { stellaMode = true; Filter(); Invalidate(); box.Focus(); } }));
         if (box.Text.Length == 0)
             using (var ph = t.MakeFont(16 * s)) using (var pb = new SolidBrush(Color.FromArgb(110, t.TextColor)))
-                g.DrawString(stellaMode ? "Ask Stella anything…" : "Search apps or ask Stella", ph, pb, box.Left - 2 * s, box.Top);
+                g.DrawString(stellaMode ? "Ask Stella anything…" : "Search apps, settings and tools, or ask Stella", ph, pb, box.Left - 2 * s, box.Top);
 
         float y = sr.Bottom + 14 * s;
         using var f13 = t.MakeFont(13.5f * s);
@@ -381,6 +371,11 @@ public class DrawerWindow : Form
             var ir = new RectangleF(cx + (cellW - isz) / 2, cy + 12 * s, isz, isz);
             var img = IconFor(a);
             if (img != null) g.DrawImage(img, ir);
+            else if (a.Glyph != null)
+            {
+                using (var p = LayeredWindow.RoundRect(ir, 14 * s)) using (var b = new SolidBrush(t.Ink(t.IsLight ? 22 : 34))) g.FillPath(b, p);
+                Icons.Draw(g, a.Glyph, RectangleF.Inflate(ir, -12 * s, -12 * s), t.TextColor);
+            }
             else
             {
                 using (var p = LayeredWindow.RoundRect(ir, 14 * s)) using (var b = new LinearGradientBrush(ir, t.AccentColor, Color.FromArgb(255, 70, 90, 200), 45f)) g.FillPath(b, p);
