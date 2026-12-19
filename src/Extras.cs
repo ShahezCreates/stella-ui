@@ -281,6 +281,25 @@ public static class Switches
         catch { return -1; }
     }
 
+    public static int GetMinAnimate()
+    {
+        try { var ai = new ANIMATIONINFO { cbSize = 8 }; return SpiAnim(0x0048, 8, ref ai, 0) ? ai.iMinAnimate : -1; } catch { return -1; }
+    }
+
+    /// <summary>Turns Windows' own minimise / maximise / open / close animations on (1) or off (0).</summary>
+    public static void SetMinAnimate(int v)
+    {
+        if (v < 0) return;
+        try
+        {
+            var ai = new ANIMATIONINFO { cbSize = 8 };
+            SpiAnim(0x0048, 8, ref ai, 0);
+            if (ai.iMinAnimate == v) return;
+            ai.iMinAnimate = v; SpiAnim(0x0049, 8, ref ai, 0x1 | 0x2);
+        }
+        catch { }
+    }
+
     public static void RestoreWindowAnimations(int before)
     {
         if (before != 0) return;   // we only ever switch it on

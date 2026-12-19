@@ -203,8 +203,10 @@ public static class App
         };
         try
         {
-            int before = Switches.EnableWindowAnimations();
+            int before = Switches.GetMinAnimate();
             if (Settings.OriginalMinAnimate < 0 && before >= 0) { Settings.OriginalMinAnimate = before; Settings.Save(); }
+            if (!Settings.WindowEffects) Switches.EnableWindowAnimations();
+            WindowFx.Start();
         }
         catch (Exception ex) { LogError(ex); }
         var waDebounce = new System.Windows.Forms.Timer { Interval = 250 };
@@ -303,6 +305,7 @@ public static class App
         ApplyChrome();
         DeskWidgets.Apply();
         notch?.Apply();
+        WindowFx.Apply();
     }
 
     public static void SetScene(string scene)
@@ -379,7 +382,8 @@ public static class App
         housekeeping.Stop();
         edgeTimer.Stop();
         try { WinKey.Stop(); } catch { }
-        try { Switches.RestoreWindowAnimations(Settings.OriginalMinAnimate); Settings.OriginalMinAnimate = -1; } catch { }
+        try { WindowFx.Stop(); } catch { }
+        try { Switches.SetMinAnimate(Settings.OriginalMinAnimate); Settings.OriginalMinAnimate = -1; } catch { }
         try { music?.HideMusic(); music?.Close(); notch?.Close(); } catch { }
         try { center.Dispose(); pill.Close(); drawer.HideDrawer(); drawer.Close(); } catch { }
         try { DarkMode.Restore(); } catch { }
@@ -396,6 +400,7 @@ public static class App
     /// <summary>Last-chance cleanup if something crashes: give the user their taskbar back.</summary>
     public static void EmergencyRestore()
     {
+        try { if (Settings != null && Settings.OriginalMinAnimate >= 0) Switches.SetMinAnimate(Settings.OriginalMinAnimate); } catch { }
         try { Taskbar.Restore(); } catch { }
         try { DarkMode.Restore(); } catch { }
 

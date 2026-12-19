@@ -48,6 +48,9 @@ public class Settings
     public List<string> WorldClocks { get; set; }
     public bool Notch { get; set; } = true;
     public bool NotchEyes { get; set; }
+    public bool NotchAutoHide { get; set; } = true;
+    public bool MacButtons { get; set; } = true;
+    public bool WindowEffects { get; set; } = true;
     public bool HelloOnStart { get; set; } = true;
     public bool NotchReplacesBar { get; set; }
     public List<WidgetSpec> Widgets { get; set; }

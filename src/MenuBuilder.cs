@@ -161,6 +161,7 @@ public static class MenuBuilder
 
         var top = Sub("Notch and top of screen");
         top.DropDownItems.Add(Check("Notch at the top", s.Notch, v => { s.Notch = v; App.SettingsChanged(); }));
+        top.DropDownItems.Add(Check("Slide the notch away when an app needs the top", s.NotchAutoHide, v => { s.NotchAutoHide = v; App.SettingsChanged(); }));
         top.DropDownItems.Add(Check("Eyes on the notch (double-click)", s.NotchEyes, v => { s.NotchEyes = v; s.Save(); App.SettingsChanged(); }));
         top.DropDownItems.Add(Check("Say hello when Stella UI starts", s.HelloOnStart, v => { s.HelloOnStart = v; App.Settings.Save(); }));
         top.DropDownItems.Add(Check("Open Stella Center from the top edge", s.CenterOnTopEdge, v => { s.CenterOnTopEdge = v; App.SettingsChanged(); }));
@@ -186,6 +187,9 @@ public static class MenuBuilder
         desk.DropDownItems.Add("Set weather location…", null, (_, _) => App.AskLocation());
 
         var win = Sub("Windows");
+        win.DropDownItems.Add(Check("Mac-style window buttons", s.MacButtons, v => { s.MacButtons = v; App.SettingsChanged(); }));
+        win.DropDownItems.Add(Check("Window animations (open, close, minimise)", s.WindowEffects, v => { s.WindowEffects = v; App.SettingsChanged(); }));
+        win.DropDownItems.Add(new ToolStripSeparator());
         win.DropDownItems.Add("Windows Settings", null, (_, _) => Open("ms-settings:"));
         win.DropDownItems.Add("Task Manager", null, (_, _) => Open("taskmgr.exe"));
         win.DropDownItems.Add("Lock screen", null, (_, _) => Native.LockWorkStation());

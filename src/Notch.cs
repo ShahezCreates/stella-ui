@@ -91,6 +91,8 @@ public class NotchWindow : LayeredWindow
     Bitmap art; string artFor;
     string lastKey = "";
     bool hiddenForFullscreen, musicMode;
+    // slides up out of the way when an app reaches the top of the screen (so it never covers tabs)
+    bool covered, tucked; DateTime coverAt, edgeSince = DateTime.MaxValue, lastWanted = DateTime.Now; int topY;
     DateTime lastClick; Timer clickTimer;
 
     public NotchWindow()
@@ -120,7 +122,52 @@ public class NotchWindow : LayeredWindow
         var b = Screen.PrimaryScreen.Bounds;
         s = DpiScaleAt(new Point(b.Left + b.Width / 2, b.Top + 5));
         W = (int)(470 * s); H = (int)(158 * s);
-        Bounds = new Rectangle(b.Left + (b.Width - W) / 2, b.Top, W, H);
+        topY = b.Top;
+        Bounds = new Rectangle(b.Left + (b.Width - W) / 2, tucked ? b.Top - (int)(40 * s) : b.Top, W, H);
+    }
+
+    bool AppCoversTop()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == (uint)Environment.ProcessId) return covered;
+        string cls = ClassOf(fg);
+        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
+        if (!IsWindowVisible(fg) || IsIconic(fg) || !GetWindowRect(fg, out var r)) return false;
+        float notchL = Left + (W - 300 * s) / 2, notchR = notchL + 300 * s;
+        return r.Top < topY + 34 * s && r.Bottom > topY + 34 * s && r.Right > notchL && r.Left < notchR;
+    }
+
+    void UpdateTuck(Point cur)
+    {
+        if (!App.Settings.NotchAutoHide) { if (tucked) SetTucked(false); return; }
+        var now = DateTime.Now;
+        if ((now - coverAt).TotalMilliseconds > 250) { coverAt = now; covered = AppCoversTop(); }
+        bool atEdge = cur.Y <= topY + 1 && cur.X >= Left + 40 * s && cur.X < Right - 40 * s;
+        if (!atEdge) edgeSince = DateTime.MaxValue; else if (edgeSince == DateTime.MaxValue) edgeSince = now;
+        bool dwell = atEdge && (now - edgeSince).TotalMilliseconds >= 200;
+        bool want = !covered || dwell || (!tucked && (hovering || openK > 0.02f));
+        if (want) lastWanted = now;
+        if (want && tucked) SetTucked(false);
+        else if (!want && !tucked && (now - lastWanted).TotalMilliseconds > 400) SetTucked(true);
+    }
+
+    void SetTucked(bool t)
+    {
+        tucked = t;
+        int to = t ? topY - (int)(40 * s) : topY;
+        if (!Theme.Current.Animations) { Top = to; return; }
+        int from = Top; var st = DateTime.Now;
+        var anim = new Timer { Interval = 15 };
+        anim.Tick += (_, _) =>
+        {
+            double k = Math.Min(1, (DateTime.Now - st).TotalMilliseconds / 220);
+            k = 1 - Math.Pow(1 - k, 3);
+            Top = (int)(from + (to - from) * k);
+            if (k >= 1 || tucked != t) { anim.Stop(); anim.Dispose(); }
+        };
+        anim.Start();
     }
 
     public void SetFullscreen(bool full) { hiddenForFullscreen = full; Apply(); }
@@ -153,6 +200,7 @@ public class NotchWindow : LayeredWindow
         // open while pointed at (after a short pause so passing by doesn't pop it open)
         var shape = Shape();
         var cur = Cursor.Position;
+        UpdateTuck(cur);
         var local = new PointF(cur.X - Left, cur.Y - Top);
         bool over = shape.Contains(local) || (openK > 0.5f && RectangleF.Inflate(shape, 10 * s, 10 * s).Contains(local));
         if (over) { if (hoverSince == DateTime.MaxValue) hoverSince = DateTime.Now; } else hoverSince = DateTime.MaxValue;
@@ -162,7 +210,7 @@ public class NotchWindow : LayeredWindow
         if (animating) openK = target > openK ? Math.Min(1, openK + 0.14f) : Math.Max(0, openK - 0.14f);
         if (m?.playing == true) { float p = AudioMeter.Peak(); level = Math.Max(p, level * 0.8f); } else level *= 0.8f;
         bool live = animating || over || (m?.playing == true) || eyes;
-        timer.Interval = live ? 50 : 1000;
+        timer.Interval = live ? 50 : (App.Settings.NotchAutoHide ? 120 : 1000);
         Render(false);
     }
 
