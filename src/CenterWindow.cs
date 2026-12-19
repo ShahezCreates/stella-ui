@@ -761,6 +761,7 @@ public class CenterWindow : LayeredWindow
         Toggle("Hide top bar in apps", st.BarAutoHide, v => st.BarAutoHide = v);
         Toggle("Desktop widgets", st.DesktopWidget, v => st.DesktopWidget = v);
         Toggle("Hide Windows taskbar", st.HideTaskbar, v => st.HideTaskbar = v);
+        Chip(g, ref x, y, "Widget library", false, () => { HidePanel(); DeskWidgets.OpenLibrary(); });
         y += 36 * s; x = r.X;
         Toggle("Glass", t.Glass, v => { t.Glass = v; Theme.Save(t); });
         Toggle("Animations", t.Animations, v => { t.Animations = v; Theme.Save(t); });

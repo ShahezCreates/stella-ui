@@ -69,7 +69,7 @@ public static class App
         if (music.IsOpen) { music.HideMusic(); return; }
         center?.HidePanel();
         if (drawer != null && drawer.IsOpen) drawer.HideDrawer();
-        try { bar.Hide(); dock.Hide(); widget.Hide(); pill.WantVisible = false; pill.RefreshPill(); } catch { }
+        try { bar.Hide(); dock.Hide(); DeskWidgets.Hide(); pill.WantVisible = false; pill.RefreshPill(); } catch { }
         notch.SetMusicMode(true);
         music.ShowMusic();
     }
@@ -78,7 +78,7 @@ public static class App
     public static void MusicModeClosed()
     {
         ApplyChrome();
-        widget.Apply();
+        DeskWidgets.Apply();
         notch.SetMusicMode(false);
     }
 
@@ -108,7 +108,6 @@ public static class App
         if (edgeSince == DateTime.MaxValue) edgeSince = DateTime.Now;
         else if ((DateTime.Now - edgeSince).TotalMilliseconds > 280) { edgeSince = DateTime.MaxValue.AddDays(-1); _ = center.ShowPanel(); }
     }
-    static DesktopWidget widget;
     static MenuBarWindow bar;
     static DockWindow dock;
     static NotifyIcon tray;
@@ -137,7 +136,7 @@ public static class App
         try { await Look.RefreshAsync(); } catch (Exception ex) { LogError(ex); }
 
         Theme.Watch(owner);
-        Theme.Changed += () => { if (!bar.IsDisposed) bar.Relayout(); if (!dock.IsDisposed) dock.Rebuild(); widget.Apply(); };
+        Theme.Changed += () => { if (!bar.IsDisposed) bar.Relayout(); if (!dock.IsDisposed) dock.Rebuild(); DeskWidgets.Apply(); };
         CleanUpWebLeftovers();
         Media = new MediaService(owner);
         await Media.InitAsync();
@@ -164,7 +163,6 @@ public static class App
 
         bar = new MenuBarWindow();
         dock = new DockWindow();
-        widget = new DesktopWidget();
         center = new CenterWindow();
         pill = new PillWindow();
         drawer = new DrawerWindow();
@@ -222,6 +220,7 @@ public static class App
         {
             Mark("housekeeping");
             EnsureChrome();
+            DeskWidgets.KeepAlive();
             if (music == null || !music.IsOpen) notch?.KeepOnTop();
             if (!ForegroundIsFullscreen()) { bar.ClearStaleFullscreen(); dock.ClearStaleFullscreen(); }
             // never keep the Windows taskbar hidden unless our dock is really there
@@ -236,7 +235,7 @@ public static class App
         ApplyChrome();
         Wallpapers.Apply(Settings.Scene);
         await RefreshLook();
-        widget.Apply();
+        DeskWidgets.Apply();
         if (Settings.HelloOnStart) try { new HelloWindow().Play(); } catch (Exception ex) { LogError(ex); }
         await Weather.RefreshAsync();
 
@@ -301,7 +300,7 @@ public static class App
     {
         Settings.Save();
         ApplyChrome();
-        widget.Apply();
+        DeskWidgets.Apply();
         notch?.Apply();
     }
 
@@ -366,7 +365,7 @@ public static class App
             bar.HideBar(); dock.HideDock();
             bar.Relayout(); dock.Rebuild();
             ApplyChrome();
-            widget.Apply();
+            DeskWidgets.Apply();
         }
         catch (Exception ex) { LogError(ex); }
         finally { reloading = false; }
@@ -383,7 +382,7 @@ public static class App
         try { music?.HideMusic(); music?.Close(); notch?.Close(); } catch { }
         try { center.Dispose(); pill.Close(); drawer.HideDrawer(); drawer.Close(); } catch { }
         try { DarkMode.Restore(); } catch { }
-        try { widget.Close(); } catch { }
+        try { DeskWidgets.Close(); } catch { }
         try { bar.HideBar(); bar.Close(); } catch { }
         try { dock.HideDock(); dock.Close(); } catch { }
         try { Taskbar.Restore(); } catch { }

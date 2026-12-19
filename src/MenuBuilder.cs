@@ -83,7 +83,8 @@ public static class MenuBuilder
     }
 
     /// <summary>Draws an on/off switch at the right end of a setting row.</summary>
-    static void DrawSwitch(object? sender, PaintEventArgs e)
+    public static void SwitchPainter(object sender, PaintEventArgs e) => DrawSwitch(sender, e);
+    static void DrawSwitch(object sender, PaintEventArgs e)
     {
         if (sender is not ToolStripMenuItem it) return;
         var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -127,6 +128,7 @@ public static class MenuBuilder
         m.Items.Add("Ask Stella (Ctrl+Alt+S)", null, (_, _) => App.AskStella());
         m.Items.Add("All apps (Windows key)", null, (_, _) => App.ToggleDrawer());
         m.Items.Add("Music mode (Ctrl+Alt+M)", null, (_, _) => App.ShowMusicMode());
+        m.Items.Add("Widgets…", null, (_, _) => DeskWidgets.OpenLibrary());
 
         ToolStripMenuItem Sub(string label, ToolStripItemCollection? into = null)
         {
@@ -176,6 +178,7 @@ public static class MenuBuilder
 
         var desk = Sub("Desktop and weather");
         desk.DropDownItems.Add(Check("Desktop widgets", s.DesktopWidget, v => { s.DesktopWidget = v; App.SettingsChanged(); }));
+        desk.DropDownItems.Add("Widget library…  (add, remove, resize)", null, (_, _) => DeskWidgets.OpenLibrary());
         desk.DropDownItems.Add(Check("On/off button on the desktop", DesktopButton.Exists, v => { try { if (v) DesktopButton.Create(); else DesktopButton.Remove(); } catch (Exception ex) { App.LogError(ex); } }));
         desk.DropDownItems.Add(Check("Start Stella UI with Windows", Startup.IsEnabled, v => Startup.Set(v)));
         desk.DropDownItems.Add(new ToolStripSeparator());
