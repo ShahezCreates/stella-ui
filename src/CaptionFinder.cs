@@ -97,9 +97,9 @@ public static class CaptionFinder
                     if (type == 50000 /*Button*/ && !off && r.Top - vb.Top < 24 * s && r.Height < 90 * s && r.Width < 120 * s)
                     {
                         string k = name + "|" + id;
-                        if (k.Contains("full screen") || k.Contains("fullscreen")) { fullscreen = true; }
+                        fullscreen = k.Contains("full screen") || k.Contains("fullscreen");   // Edge's "Exit full screen" sits where Restore would
                         bool isClose = k.Contains("close") || k.Contains("schließen") || k.Contains("fermer") || k.Contains("cerrar");
-                        bool isOther = k.Contains("minimi") || k.Contains("maximi") || k.Contains("restore") || k.Contains("wiederher") || k.Contains("réduire") || k.Contains("agrandir");
+                        bool isOther = fullscreen || k.Contains("minimi") || k.Contains("maximi") || k.Contains("restore") || k.Contains("wiederher") || k.Contains("réduire") || k.Contains("agrandir");
                         if (isClose || isOther)
                         {
                             union = union.IsEmpty ? r : Rectangle.Union(union, r);
@@ -114,8 +114,6 @@ public static class CaptionFinder
             }
         }
         // a real set of caption buttons includes Close and reaches (nearly) the right edge of the window
-        // the app is in full screen (its buttons only slide in on hover): leave it alone
-        if (fullscreen) { count = 0; return Rectangle.Empty; }
         if (!close || union.Right < vb.Right - 40 * s) { count = 0; return Rectangle.Empty; }
         return union;
     }
