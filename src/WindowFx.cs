@@ -919,7 +919,8 @@ public class CaptionButtons : LayeredWindow
         uint dpi = 0; try { dpi = GetDpiForWindow(h); } catch { }
         s = dpi > 0 ? dpi / 96f : DpiScaleAt(new Point(vb.Right - 40, vb.Top + 10));
         canMin = (st & 0x20000) != 0; canMax = (st & 0x10000) != 0;
-        bool coversScreen = vb.Left <= mon.Left && vb.Top <= mon.Top && vb.Right >= mon.Right && vb.Bottom >= mon.Bottom;
+        int tol = (int)(3 * s);
+        bool coversScreen = vb.Left <= mon.Left + tol && vb.Top <= mon.Top + tol && vb.Right >= mon.Right - tol && vb.Bottom >= mon.Bottom - tol;
         coverFull = coversScreen;
         // first choice: ask the app where its buttons really are
         var found = CaptionFinder.Get(h, vb, IsZoomed(h), s, coversScreen ? 0.35 : 3);   // full-screen apps slide their bar in and out: look often
@@ -943,6 +944,8 @@ public class CaptionButtons : LayeredWindow
         }
         // the app has no visible buttons (or we're still asking) and fills the screen: it's full screen, stay away
         if (coversScreen && !(found.Known && found.Count < 0)) return Rectangle.Empty;
+        // this app does tell us about its buttons, and right now it has none showing (a full-screen bar slid away): stay hidden
+        if (found.Known && found.EverFound && found.Count == 0) return Rectangle.Empty;
         Rectangle a = Rectangle.Empty; string how = "fallback";
         if (DwmGetWindowAttribute(h, 5 /*DWMWA_CAPTION_BUTTON_BOUNDS*/, out RECT cb, 16) == 0 && cb.Width > 30 * s && cb.Height > 12 * s && cb.Height < 80 * s && GetWindowRect(h, out var wr))
         {

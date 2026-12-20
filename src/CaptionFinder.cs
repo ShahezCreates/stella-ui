@@ -12,7 +12,7 @@ namespace Frost;
 /// (Edge, Chrome, Claude, ChatGPT, Store apps) as well as normal ones. Runs on its own thread so a slow app can't freeze us.</summary>
 public static class CaptionFinder
 {
-    public struct Result { public bool Known; public Rectangle Buttons; public int Count; public DateTime At; public Size Size; public bool Zoomed; }
+    public struct Result { public bool Known, EverFound; public Rectangle Buttons; public int Count; public DateTime At; public Size Size; public bool Zoomed; }
 
     static readonly ConcurrentDictionary<IntPtr, Result> results = new();
     static readonly BlockingCollection<(IntPtr h, Rectangle vb, bool zoomed, float s)> queue = new(8);
@@ -57,6 +57,8 @@ public static class CaptionFinder
                 res.Known = true;
             }
             catch { res.Known = true; res.Buttons = Rectangle.Empty; res.Count = -1; }
+            results.TryGetValue(job.h, out var before);
+            res.EverFound = before.EverFound || (res.Known && !res.Buttons.IsEmpty);
             results[job.h] = res;
             pending.TryRemove(job.h, out _);
             var h = job.h;
