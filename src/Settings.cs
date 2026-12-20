@@ -49,7 +49,8 @@ public class Settings
     public bool Notch { get; set; } = true;
     public bool NotchEyes { get; set; }
     public bool NotchAutoHide { get; set; } = true;
-    public bool MacButtons { get; set; } = true;
+    public bool MacButtons { get; set; } = false;
+    public bool MacButtonsReset { get; set; }
     public bool WindowEffects { get; set; } = true;
     public bool HelloOnStart { get; set; } = true;
     public bool NotchReplacesBar { get; set; }
@@ -78,6 +79,8 @@ public class Settings
         catch { }
         s ??= new Settings();
         if (s.DockItems == null || s.DockItems.Count == 0) s.DockItems = DefaultDock();
+        // 0.7.7: back to Windows' own window buttons (the Mac ones stay available in the menu)
+        if (!s.MacButtonsReset) { s.MacButtons = false; s.MacButtonsReset = true; s.Save(); }
         return s;
     }
 
