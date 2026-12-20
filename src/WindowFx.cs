@@ -27,6 +27,7 @@ public static class WindowFx
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr h);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 
+    const uint CLOAKED = 0x8017, UNCLOAKED = 0x8018;
     const uint FG = 3, MOVESTART = 0xA, MOVEEND = 0xB, MINSTART = 0x16, MINEND = 0x17, DESTROY = 0x8001, SHOW = 0x8002, HIDE = 0x8003, LOC = 0x800B;
     static WinEventProc proc;
     static readonly List<IntPtr> hooks = new();
@@ -48,7 +49,7 @@ public static class WindowFx
         if (started) return;
         started = true;
         proc = OnEvent;
-        foreach (var (a, b) in new[] { (FG, FG), (MOVESTART, MOVEEND), (MINSTART, MINEND), (DESTROY, HIDE) })
+        foreach (var (a, b) in new[] { (FG, FG), (MOVESTART, MOVEEND), (MINSTART, MINEND), (DESTROY, HIDE), (CLOAKED, UNCLOAKED) })
         {
             var h = SetWinEventHook(a, b, IntPtr.Zero, proc, 0, 0, 0x2 /*OUTOFCONTEXT | SKIPOWNPROCESS*/);
             if (h != IntPtr.Zero) hooks.Add(h);
@@ -107,6 +108,7 @@ public static class WindowFx
                     restoredAt[h] = now;
                     if (Effects && IsApp(h, false)) Arrive(h, true);
                     break;
+                case UNCLOAKED:
                 case SHOW:
                     if (GetAncestor(h, 2) != h) break;
                     if (!IsApp(h, false)) break;
@@ -114,6 +116,7 @@ public static class WindowFx
                     shownAt[h] = now;
                     if (!again && Effects && !IsIconic(h)) Arrive(h, false);
                     break;
+                case CLOAKED:
                 case HIDE:
                 case DESTROY:
                     if (snap != null && snap.Hwnd == h)
@@ -234,7 +237,8 @@ public static class WindowFx
     {
         if (!IsApp(h, true))
         {
-            if (h != IntPtr.Zero) { GetWindowThreadProcessId(h, out uint pid); if (pid != (uint)Environment.ProcessId) caption?.Detach(); }
+            // menus, tooltips, the taskbar, the desktop: keep the buttons where they are (they turn grey, like a Mac)
+            caption?.Follow();
             return;
         }
         var now = DateTime.Now;
@@ -288,7 +292,8 @@ public static class WindowFx
         GetWindowThreadProcessId(h, out uint pid);
         if (pid == (uint)Environment.ProcessId) return false;
         long st = GetStyle(h), ex = GetExStyle(h);
-        if ((st & 0x80000 /*WS_SYSMENU*/) == 0) return false;
+        bool framed = (st & 0x80000 /*WS_SYSMENU*/) != 0 || (st & WS_THICKFRAME) != 0 || (st & 0x30000 /*MIN|MAX BOX*/) != 0;
+        if (!framed) return false;
         if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0) return false;
         if (!allowOwned && GetWindow(h, 4 /*GW_OWNER*/) != IntPtr.Zero) return false;
         if (skipClasses.Contains(ClassOf(h))) return false;
@@ -822,7 +827,7 @@ public class CaptionButtons : LayeredWindow
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
 
     IntPtr target; Rectangle area; Color bg = Color.FromArgb(32, 32, 32); float s = 1;
-    int hover = -1, down = -1; bool inside; int count = 3; bool canMin = true, canMax = true;
+    int hover = -1, down = -1; bool inside, active = true; int count = 3; bool canMin = true, canMax = true;
     readonly Timer watch = new() { Interval = 400 };
     static readonly HashSet<string> logged = new();
 
@@ -832,7 +837,9 @@ public class CaptionButtons : LayeredWindow
         watch.Tick += (_, _) =>
         {
             if (target == IntPtr.Zero) { watch.Stop(); return; }
-            if (GetForegroundWindow() != target || !IsWindow(target)) Away(); else if (!Visible) Follow();
+            if (!IsWindow(target) || IsIconic(target) || !IsWindowVisible(target)) { Away(); return; }
+            bool act = IsActive();
+            if (!Visible) Follow(); else if (act != active) { active = act; Render(); }
         };
         MouseMove += (_, e) => { int h = HitIndex(e.Location); if (!inside || h != hover) { inside = true; hover = h; Render(); } };
         MouseLeave += (_, _) => { inside = false; hover = -1; down = -1; Render(); };
@@ -852,6 +859,16 @@ public class CaptionButtons : LayeredWindow
     public void Detach() { target = IntPtr.Zero; watch.Stop(); if (Visible) Hide(); }
     public void Away() { if (Visible) Hide(); }
 
+    /// <summary>The app is in front if its window, or one of its own popups or menus, has the focus.</summary>
+    bool IsActive()
+    {
+        IntPtr f = GetForegroundWindow();
+        if (f == target) return true;
+        if (f == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(f, out uint a); GetWindowThreadProcessId(target, out uint b);
+        return a == b;
+    }
+
     public void Follow()
     {
         if (target == IntPtr.Zero || !App.Settings.MacButtons || !IsWindow(target) || IsIconic(target) || !IsWindowVisible(target)) { Away(); return; }
@@ -859,6 +876,7 @@ public class CaptionButtons : LayeredWindow
         if (a.IsEmpty) { Away(); return; }
         bool moved = a != area;
         area = a;
+        active = IsActive();
         if (!IsHandleCreated) CreateHandle();
         if (moved || !Visible) Sample();
         Render();
@@ -971,7 +989,7 @@ public class CaptionButtons : LayeredWindow
                 int kind = count == 1 ? 0 : i;
                 bool enabled = kind == 0 || (kind == 1 ? canMin : canMax);
                 var c = Circle(i);
-                var f = enabled ? fill[kind] : (light ? Color.FromArgb(205, 205, 205) : Color.FromArgb(85, 85, 90));
+                var f = enabled && (active || inside) ? fill[kind] : (light ? Color.FromArgb(205, 205, 205) : Color.FromArgb(85, 85, 90));
                 if (down == i) f = ControlPaint.Dark(f, 0.15f);
                 using (var b = new SolidBrush(f)) g.FillEllipse(b, c);
                 using (var p = new Pen(Color.FromArgb(light ? 45 : 70, 0, 0, 0), 0.8f * s)) g.DrawEllipse(p, c);
