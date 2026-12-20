@@ -82,8 +82,11 @@ public static class App
         notch.SetMusicMode(false);
     }
 
+    public static bool FullscreenNow;
     static void OnFullscreen(bool full)
     {
+        FullscreenNow = full;
+        try { WindowFx.Apply(); } catch { }
         if (music != null && music.IsOpen) return;   // that "full-screen app" is our own music view
         notch?.SetFullscreen(full);
         Mark("fullscreen " + full);

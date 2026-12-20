@@ -910,6 +910,9 @@ public class CaptionButtons : LayeredWindow
         if (vb.IsEmpty) return Rectangle.Empty;
         var mon = Screen.FromHandle(h).Bounds;
         long st = Native.GetStyle(h);
+        if (App.FullscreenNow && GetForegroundWindow() == h) return Rectangle.Empty;   // Windows says an app is full screen
+        // a resizable window exactly the size of the screen isn't maximised (those hang over the edge): it's full screen
+        if ((st & WS_THICKFRAME) != 0 && GetWindowRect(h, out var fr) && fr.Left == mon.Left && fr.Top == mon.Top && fr.Right == mon.Right && fr.Bottom == mon.Bottom) return Rectangle.Empty;
         if (vb.Left <= mon.Left && vb.Top <= mon.Top && vb.Right >= mon.Right && vb.Bottom >= mon.Bottom && (st & WS_CAPTION) != WS_CAPTION && (st & 0x01000000 /*WS_MAXIMIZE*/) == 0 && !IsZoomed(h)) return Rectangle.Empty;   // real fullscreen (videos, games, F11), not just maximised
         uint dpi = 0; try { dpi = GetDpiForWindow(h); } catch { }
         s = dpi > 0 ? dpi / 96f : DpiScaleAt(new Point(vb.Right - 40, vb.Top + 10));
@@ -923,13 +926,18 @@ public class CaptionButtons : LayeredWindow
         if (a.Width < 30 * s || a.Height < 12 * s)
         {
             int n = canMin || canMax ? 3 : 1;
-            int bw = (int)Math.Round(46 * s) * n, bh = (int)Math.Round((IsZoomed(h) ? 30 : 32) * s);
+            // apps built on Chrome (Claude, Discord, VS Code, Edge) use taller buttons than Windows' own
+            bool chromium = ClassOf(h).StartsWith("Chrome_WidgetWin");
+            int bw = (int)Math.Round(46 * s) * n, bh = (int)Math.Round((chromium ? 44 : IsZoomed(h) ? 30 : 32) * s);
             a = new Rectangle(vb.Right - bw, vb.Top, bw, bh);
             how = "fallback";
         }
         // cover the whole height of the title strip (some apps' own buttons are taller than Windows' standard ones)
         btnH = Math.Max(1, a.Bottom - vb.Top);
-        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right - (int)(3 * s), Math.Max(a.Bottom, vb.Top + Math.Min(StripHeight(h, vb, a), (int)(50 * s))));
+        int strip = StripHeight(h, vb, a);
+        bool chrome = ClassOf(h).StartsWith("Chrome_WidgetWin");
+        int want = strip > 0 ? Math.Min(strip, (int)(50 * s)) : chrome ? (int)(44 * s) : a.Bottom - vb.Top;
+        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right - (int)(3 * s), Math.Max(a.Bottom, vb.Top + want));
         count = a.Width >= 90 * s ? 3 : 1;
         string cls = ClassOf(h);
         if (logged.Count < 40 && logged.Add(cls + how + IsZoomed(h)))
@@ -943,7 +951,7 @@ public class CaptionButtons : LayeredWindow
     int StripHeight(IntPtr h, Rectangle vb, Rectangle a)
     {
         int max = (int)(72 * s);
-        int found = a.Bottom - vb.Top;
+        int found = -1;
         // look down the window's last pixel column (we leave it uncovered: there the app's own close button is
         // just title-bar colour) and a few columns left of the buttons; the deepest run of title-bar colour wins
         foreach (int x in new[] { vb.Right - (int)(3 * s), a.Left - (int)(8 * s), a.Left - (int)(40 * s) })
@@ -963,7 +971,7 @@ public class CaptionButtons : LayeredWindow
             }
             catch { }
         }
-        return Math.Min(found, max);
+        return found < 0 ? -1 : Math.Min(found, max);
     }
 
     /// <summary>Picks up the title bar's colour just left of the buttons, so the cover blends in.</summary>
