@@ -827,7 +827,7 @@ public class CaptionButtons : LayeredWindow
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
 
     IntPtr target; Rectangle area; Color bg = Color.FromArgb(32, 32, 32); float s = 1;
-    int hover = -1, down = -1; bool inside, active = true; int count = 3; bool canMin = true, canMax = true;
+    int hover = -1, down = -1, ticks; bool inside, active = true; int count = 3; bool canMin = true, canMax = true;
     readonly Timer watch = new() { Interval = 400 };
     static readonly HashSet<string> logged = new();
 
@@ -838,6 +838,7 @@ public class CaptionButtons : LayeredWindow
         {
             if (target == IntPtr.Zero) { watch.Stop(); return; }
             if (!IsWindow(target) || IsIconic(target) || !IsWindowVisible(target)) { Away(); return; }
+            if (++ticks % 3 == 0) Resample();
             bool act = IsActive();
             if (!Visible) Follow(); else if (act != active) { active = act; Render(); }
         };
@@ -878,7 +879,7 @@ public class CaptionButtons : LayeredWindow
         area = a;
         active = IsActive();
         if (!IsHandleCreated) CreateHandle();
-        if (moved || !Visible) Sample();
+        if (moved || !Visible || sampledFor != target) Sample();
         Render();
         if (!Visible) Show();
         SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -916,7 +917,7 @@ public class CaptionButtons : LayeredWindow
         return a;
     }
 
-    IntPtr stripFor; Size stripSize; int stripH;
+    IntPtr stripFor, sampledFor; Size stripSize; int stripH;
     /// <summary>How tall the title strip is, found by looking down a column just left of the buttons until the colour changes.</summary>
     int StripHeight(IntPtr h, Rectangle vb, Rectangle a)
     {
@@ -946,9 +947,27 @@ public class CaptionButtons : LayeredWindow
         IntPtr dc = GetDC(IntPtr.Zero);
         try
         {
-            int x = area.Left - (int)(6 * s), y = area.Top + Math.Min(area.Height / 2, (int)(10 * s));
-            uint c = GetPixel(dc, x, y);
-            if (c != 0xFFFFFFFF) bg = Color.FromArgb((int)(c & 0xFF), (int)((c >> 8) & 0xFF), (int)((c >> 16) & 0xFF));
+            // a few points just left of the buttons, along the title strip; the colour seen most wins
+            var votes = new Dictionary<uint, int>();
+            foreach (int dx in new[] { 6, 14, 24 })
+                foreach (int dy in new[] { 4, 10, 18 })
+                {
+                    int x = area.Left - (int)(dx * s), y = area.Top + Math.Min(area.Height - 2, (int)(dy * s));
+                    uint c = GetPixel(dc, x, y);
+                    if (c == 0xFFFFFFFF) continue;
+                    c &= 0xF8F8F8;   // ignore tiny differences
+                    votes[c] = votes.TryGetValue(c, out var n) ? n + 1 : 1;
+                }
+            uint best = 0; int most = 0;
+            foreach (var kv in votes) if (kv.Value > most) { most = kv.Value; best = kv.Key; }
+            if (most > 0)
+            {
+                // use the exact pixel nearest the buttons that matches the winning colour
+                uint exact = GetPixel(dc, area.Left - (int)(6 * s), area.Top + Math.Min(area.Height - 2, (int)(10 * s)));
+                uint c = (exact & 0xF8F8F8) == best ? exact : best;
+                bg = Color.FromArgb((int)(c & 0xFF), (int)((c >> 8) & 0xFF), (int)((c >> 16) & 0xFF));
+            }
+            sampledFor = target;
         }
         finally { ReleaseDC(IntPtr.Zero, dc); }
     }
