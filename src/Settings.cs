@@ -52,6 +52,7 @@ public class Settings
     public bool MacButtons { get; set; } = false;
     public bool MacButtonsReset { get; set; }
     public bool WindowEffects { get; set; } = true;
+    public bool CoolNotifications { get; set; } = true;
     public bool HelloOnStart { get; set; } = true;
     public bool NotchReplacesBar { get; set; }
     public List<WidgetSpec> Widgets { get; set; }

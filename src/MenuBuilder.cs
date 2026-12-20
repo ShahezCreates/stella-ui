@@ -189,6 +189,7 @@ public static class MenuBuilder
         var win = Sub("Windows");
         win.DropDownItems.Add(Check("Mac-style window buttons", s.MacButtons, v => { s.MacButtons = v; App.SettingsChanged(); }));
         win.DropDownItems.Add(Check("Window animations (open, close, minimise)", s.WindowEffects, v => { s.WindowEffects = v; App.SettingsChanged(); }));
+        win.DropDownItems.Add(Check("Stella notifications (pop out of the notch)", s.CoolNotifications, v => { s.CoolNotifications = v; App.SettingsChanged(); }));
         win.DropDownItems.Add(new ToolStripSeparator());
         win.DropDownItems.Add("Windows Settings", null, (_, _) => Open("ms-settings:"));
         win.DropDownItems.Add("Task Manager", null, (_, _) => Open("taskmgr.exe"));

@@ -210,6 +210,7 @@ public static class App
             if (Settings.OriginalMinAnimate < 0 && before >= 0) { Settings.OriginalMinAnimate = before; Settings.Save(); }
             if (!Settings.WindowEffects) Switches.EnableWindowAnimations();
             WindowFx.Start();
+            try { Notifications.Start(); } catch (Exception ex) { LogLine("notifications start: " + ex.Message); }
         }
         catch (Exception ex) { LogError(ex); }
         var waDebounce = new System.Windows.Forms.Timer { Interval = 250 };
@@ -386,6 +387,7 @@ public static class App
         edgeTimer.Stop();
         try { WinKey.Stop(); } catch { }
         try { WindowFx.Stop(); } catch { }
+        try { Notifications.Stop(); } catch { }
         try { Switches.SetMinAnimate(Settings.OriginalMinAnimate); Settings.OriginalMinAnimate = -1; } catch { }
         try { music?.HideMusic(); music?.Close(); notch?.Close(); } catch { }
         try { center.Dispose(); pill.Close(); drawer.HideDrawer(); drawer.Close(); } catch { }
@@ -404,6 +406,7 @@ public static class App
     public static void EmergencyRestore()
     {
         try { WindowFx.UnhideAll(); } catch { }
+        try { Notifications.Stop(); } catch { }
         try { if (Settings != null && Settings.OriginalMinAnimate >= 0) Switches.SetMinAnimate(Settings.OriginalMinAnimate); } catch { }
         try { Taskbar.Restore(); } catch { }
         try { DarkMode.Restore(); } catch { }
