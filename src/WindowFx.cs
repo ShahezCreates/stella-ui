@@ -910,7 +910,7 @@ public class CaptionButtons : LayeredWindow
         }
         // cover the whole height of the title strip (some apps' own buttons are taller than Windows' standard ones)
         btnH = Math.Max(1, a.Bottom - vb.Top);
-        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right, Math.Max(a.Bottom, vb.Top + Math.Min(StripHeight(h, vb, a), (int)(46 * s))));
+        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right - (int)(3 * s), Math.Max(a.Bottom, vb.Top + Math.Min(StripHeight(h, vb, a), (int)(50 * s))));
         count = a.Width >= 90 * s ? 3 : 1;
         string cls = ClassOf(h);
         if (logged.Count < 40 && logged.Add(cls + how + IsZoomed(h)))
@@ -923,23 +923,28 @@ public class CaptionButtons : LayeredWindow
     /// <summary>How tall the title strip is, found by looking down a column just left of the buttons until the colour changes.</summary>
     int StripHeight(IntPtr h, Rectangle vb, Rectangle a)
     {
-        if (h == stripFor && vb.Size == stripSize) return stripH;
-        int max = (int)(72 * s), x = a.Left - (int)(8 * s);
+        int max = (int)(72 * s);
         int found = a.Bottom - vb.Top;
-        try
+        // look down the window's last pixel column (we leave it uncovered: there the app's own close button is
+        // just title-bar colour) and a few columns left of the buttons; the deepest run of title-bar colour wins
+        foreach (int x in new[] { vb.Right - (int)(3 * s), a.Left - (int)(8 * s), a.Left - (int)(40 * s) })
         {
-            using var col = new Bitmap(1, max, PixelFormat.Format32bppRgb);
-            using (var g = Graphics.FromImage(col)) g.CopyFromScreen(x, vb.Top, 0, 0, new Size(1, max));
-            var refc = col.GetPixel(0, Math.Min(max - 1, (int)(6 * s)));
-            for (int y = (int)(6 * s); y < max; y++)
+            try
             {
-                var c = col.GetPixel(0, y);
-                if (Math.Abs(c.R - refc.R) + Math.Abs(c.G - refc.G) + Math.Abs(c.B - refc.B) > 30) { found = Math.Max(found, y); break; }
+                using var col = new Bitmap(1, max, PixelFormat.Format32bppRgb);
+                using (var g = Graphics.FromImage(col)) g.CopyFromScreen(x, vb.Top, 0, 0, new Size(1, max));
+                var refc = col.GetPixel(0, Math.Min(max - 1, (int)(4 * s)));
+                int y = (int)(4 * s);
+                for (; y < max; y++)
+                {
+                    var c = col.GetPixel(0, y);
+                    if (Math.Abs(c.R - refc.R) + Math.Abs(c.G - refc.G) + Math.Abs(c.B - refc.B) > 30) break;
+                }
+                if (y < max) found = Math.Max(found, y);
             }
+            catch { }
         }
-        catch { }
-        stripFor = h; stripSize = vb.Size; stripH = Math.Min(found, max);
-        return stripH;
+        return Math.Min(found, max);
     }
 
     /// <summary>Picks up the title bar's colour just left of the buttons, so the cover blends in.</summary>
@@ -974,13 +979,13 @@ public class CaptionButtons : LayeredWindow
         finally { ReleaseDC(IntPtr.Zero, dc); }
     }
 
-    public void Resample() { if (Visible) { var old = bg; Sample(); if (old != bg) Render(); } }
+    public void Resample() { if (Visible) { var old = bg; Sample(); var a = target != IntPtr.Zero ? ButtonArea(target) : area; if (a != area && !a.IsEmpty) Follow(); else if (old != bg) Render(); } }
 
     RectangleF Circle(int i)
     {
         float d = 12.5f * s, gap = 8 * s;
         float total = count == 3 ? d * 3 + gap * 2 : d;
-        float x0 = (area.Width - total) / 2f, cy = Math.Min(area.Height, Math.Min(btnH, (int)(46 * s))) / 2f;
+        float x0 = (area.Width - total) / 2f, cy = area.Height / 2f;
         return new RectangleF(x0 + i * (d + gap), cy - d / 2, d, d);
     }
 
