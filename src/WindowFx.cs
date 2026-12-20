@@ -909,7 +909,8 @@ public class CaptionButtons : LayeredWindow
             how = "fallback";
         }
         // cover the whole height of the title strip (some apps' own buttons are taller than Windows' standard ones)
-        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right, Math.Max(a.Bottom, vb.Top + StripHeight(h, vb, a)));
+        btnH = Math.Max(1, a.Bottom - vb.Top);
+        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right, Math.Max(a.Bottom, vb.Top + Math.Min(StripHeight(h, vb, a), (int)(46 * s))));
         count = a.Width >= 90 * s ? 3 : 1;
         string cls = ClassOf(h);
         if (logged.Count < 40 && logged.Add(cls + how + IsZoomed(h)))
@@ -917,6 +918,7 @@ public class CaptionButtons : LayeredWindow
         return a;
     }
 
+    int btnH = 30;
     IntPtr stripFor, sampledFor; Size stripSize; int stripH;
     /// <summary>How tall the title strip is, found by looking down a column just left of the buttons until the colour changes.</summary>
     int StripHeight(IntPtr h, Rectangle vb, Rectangle a)
@@ -978,7 +980,7 @@ public class CaptionButtons : LayeredWindow
     {
         float d = 12.5f * s, gap = 8 * s;
         float total = count == 3 ? d * 3 + gap * 2 : d;
-        float x0 = (area.Width - total) / 2f, cy = area.Height / 2f;
+        float x0 = (area.Width - total) / 2f, cy = Math.Min(area.Height, Math.Min(btnH, (int)(46 * s))) / 2f;
         return new RectangleF(x0 + i * (d + gap), cy - d / 2, d, d);
     }
 
