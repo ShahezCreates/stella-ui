@@ -928,7 +928,7 @@ public class CaptionButtons : LayeredWindow
             int n = canMin || canMax ? 3 : 1;
             // apps built on Chrome (Claude, Discord, VS Code, Edge) use taller buttons than Windows' own
             bool chromium = ClassOf(h).StartsWith("Chrome_WidgetWin");
-            int bw = (int)Math.Round(46 * s) * n, bh = (int)Math.Round((chromium ? 44 : IsZoomed(h) ? 30 : 32) * s);
+            int bw = (int)Math.Round((chromium ? 50 : 46) * s) * n, bh = (int)Math.Round((chromium ? 44 : IsZoomed(h) ? 30 : 32) * s);
             a = new Rectangle(vb.Right - bw, vb.Top, bw, bh);
             how = "fallback";
         }
@@ -937,7 +937,7 @@ public class CaptionButtons : LayeredWindow
         int strip = StripHeight(h, vb, a);
         bool chrome = ClassOf(h).StartsWith("Chrome_WidgetWin");
         int want = strip > 0 ? Math.Min(strip, (int)(50 * s)) : chrome ? (int)(44 * s) : a.Bottom - vb.Top;
-        a = Rectangle.FromLTRB(a.Left, vb.Top, vb.Right - (int)(3 * s), Math.Max(a.Bottom, vb.Top + want));
+        a = Rectangle.FromLTRB(a.Left - (int)(4 * s), vb.Top, vb.Right - (int)(3 * s), Math.Max(a.Bottom, vb.Top + want));
         count = a.Width >= 90 * s ? 3 : 1;
         string cls = ClassOf(h);
         if (logged.Count < 40 && logged.Add(cls + how + IsZoomed(h)))
