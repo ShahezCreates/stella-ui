@@ -66,6 +66,7 @@ public static class Notifications
 
     static void Tick()
     {
+        NotifyStack.Watchdog();
         if (!App.Settings.CoolNotifications) { if (moved) PutBack(); return; }
         var h = Find();
         if (h == IntPtr.Zero) return;
@@ -146,6 +147,8 @@ public static class Notifications
             return list;
         }).ContinueWith(task =>
         {
+          try
+          {
             reading = false;
             var now = DateTime.Now;
             foreach (var key in seen.Where(kv => (now - kv.Value).TotalSeconds > 30).Select(kv => kv.Key).ToList()) seen.Remove(key);
@@ -157,6 +160,8 @@ public static class Notifications
                 shownCard = true;
                 NotifyStack.Show(t);
             }
+          }
+          catch (Exception ex) { reading = false; App.LogLine("notifications: showing the card failed: " + ex); }
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -230,6 +235,20 @@ public static class NotifyStack
         }
     }
 
+    /// <summary>Backstop: a card that has outstayed its welcome is taken down, whatever its own timer is doing.</summary>
+    public static void Watchdog()
+    {
+        foreach (var c in cards.ToList())
+        {
+            if (!c.Overdue) continue;
+            App.LogLine($"notifications: card overdue (frames {c.Frames}, leaving {c.Leaving}), closing it");
+            cards.Remove(c);
+            try { ShowWindow(c.Handle, 0); } catch { }
+            try { c.Close(); c.Dispose(); } catch (Exception ex) { App.LogLine("notifications: close failed: " + ex.Message); }
+            Layout();
+        }
+    }
+
     public static void CloseAll() { foreach (var c in cards.ToList()) try { c.Close(); } catch { } }
 }
 
@@ -239,6 +258,8 @@ public class NotifyCard : LayeredWindow
     readonly Toast t;
     readonly Timer timer = new() { Interval = 15 };
     readonly DateTime born = DateTime.Now;
+    public int Frames;
+    public bool Overdue => (DateTime.Now - born).TotalSeconds > (Frames < 5 ? 9 : 50);
     float s = 1, W, H; Rectangle screen;
     public float CardH, Gap, TargetY;
     float y;                       // current offset below the notch (eases towards TargetY)
@@ -284,6 +305,7 @@ public class NotifyCard : LayeredWindow
         Show();
         SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         timer.Start();
+        App.LogLine($"notifications: card shown on thread {Environment.CurrentManagedThreadId}, ui context {System.Threading.SynchronizationContext.Current?.GetType().Name ?? "none"}");
         Frame();
     }
 
@@ -308,6 +330,7 @@ public class NotifyCard : LayeredWindow
 
     void Frame()
     {
+        if (Frames++ == 1) App.LogLine($"notifications: card animating on thread {Environment.CurrentManagedThreadId}");
         try { FrameCore(); }
         catch (Exception ex) { App.LogLine("notifications: card error, closing it: " + ex.Message); timer.Stop(); try { Close(); } catch { } }
     }
@@ -327,7 +350,7 @@ public class NotifyCard : LayeredWindow
         if (!dragging) dragX *= 0.8f;
         double open = Math.Min(1, (now - born).TotalSeconds / 0.55);
         double leave = Leaving ? Math.Min(1, (now - leftAt).TotalSeconds / 0.32) : 0;
-        if (leave >= 1) { timer.Stop(); Close(); return; }
+        if (leave >= 1) { timer.Stop(); App.LogLine($"notifications: card done after {Frames} frames"); ShowWindow(Handle, 0); Close(); return; }
         Render(open, leave, (now - born).TotalSeconds);
     }
 
