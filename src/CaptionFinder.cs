@@ -73,7 +73,7 @@ public static class CaptionFinder
         var roi = new Rectangle(vb.Right - (int)(400 * s), vb.Top, (int)(400 * s), (int)(100 * s));
         var q = new Queue<(UIA.IUIAutomationElement e, int depth)>();
         q.Enqueue((root, 0));
-        Rectangle union = Rectangle.Empty; bool close = false;
+        Rectangle union = Rectangle.Empty; bool close = false, fullscreen = false;
         int visited = 0;
         while (q.Count > 0 && visited < 1500)
         {
@@ -97,6 +97,7 @@ public static class CaptionFinder
                     if (type == 50000 /*Button*/ && !off && r.Top - vb.Top < 24 * s && r.Height < 90 * s && r.Width < 120 * s)
                     {
                         string k = name + "|" + id;
+                        if (k.Contains("full screen") || k.Contains("fullscreen")) { fullscreen = true; }
                         bool isClose = k.Contains("close") || k.Contains("schließen") || k.Contains("fermer") || k.Contains("cerrar");
                         bool isOther = k.Contains("minimi") || k.Contains("maximi") || k.Contains("restore") || k.Contains("wiederher") || k.Contains("réduire") || k.Contains("agrandir");
                         if (isClose || isOther)
@@ -113,6 +114,8 @@ public static class CaptionFinder
             }
         }
         // a real set of caption buttons includes Close and reaches (nearly) the right edge of the window
+        // the app is in full screen (its buttons only slide in on hover): leave it alone
+        if (fullscreen) { count = 0; return Rectangle.Empty; }
         if (!close || union.Right < vb.Right - 40 * s) { count = 0; return Rectangle.Empty; }
         return union;
     }
