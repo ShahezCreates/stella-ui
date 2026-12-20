@@ -38,7 +38,7 @@ public static class WindowFx
     static readonly Dictionary<IntPtr, (Rectangle r, bool zoomed)> known = new();
     static readonly Dictionary<IntPtr, DateTime> shownAt = new(), minimizedAt = new(), restoredAt = new();
     static DateTime lastFx = DateTime.MinValue, lastSwitch = DateTime.MinValue;
-    static Timer refresh, settle;
+    static Timer refresh, settle, heal; static int healLogs;
     static CaptionButtons caption;
     internal static int Active;
 
@@ -57,6 +57,24 @@ public static class WindowFx
         refresh = new Timer { Interval = 4000 };
         refresh.Tick += (_, _) => { if (Effects) Capture(fg, false); caption?.Resample(); };
         refresh.Start();
+        // self-heal: if the buttons ever lose their window while an app is in front, put them back
+        heal = new Timer { Interval = 700 };
+        heal.Tick += (_, _) =>
+        {
+            try
+            {
+                if (!App.Settings.MacButtons || caption == null) return;
+                var f = GetForegroundWindow();
+                if (caption.Target != f && IsApp(f, true))
+                {
+                    if (healLogs++ < 10) App.LogLine($"window buttons: re-attached to {ClassOf(f)} (had {(caption.Target == IntPtr.Zero ? "none" : ClassOf(caption.Target))})");
+                    fg = IntPtr.Zero; Focus(f, false);
+                }
+                else if (caption.Target == f && !caption.Visible) caption.Follow();
+            }
+            catch { }
+        };
+        heal.Start();
         settle = new Timer { Interval = 450 };
         settle.Tick += (_, _) => { settle.Stop(); if (Effects) Capture(fg, false); };
         caption = new CaptionButtons();
@@ -82,7 +100,7 @@ public static class WindowFx
         foreach (var h in hooks) UnhookWinEvent(h);
         hooks.Clear();
         if (locHook != IntPtr.Zero) { UnhookWinEvent(locHook); locHook = IntPtr.Zero; }
-        refresh?.Stop(); settle?.Stop();
+        refresh?.Stop(); settle?.Stop(); heal?.Stop();
         foreach (var kv in new List<KeyValuePair<IntPtr, (long ex, DateTime at)>>(hidden)) Unhide(kv.Key, kv.Value.ex);
         try { caption?.Close(); } catch { }
         snap?.Dispose(); snap = null;
@@ -856,6 +874,7 @@ public class CaptionButtons : LayeredWindow
         base.WndProc(ref m);
     }
 
+    public IntPtr Target => target;
     public void Attach(IntPtr h) { target = h; Follow(); watch.Start(); }
     public void Detach() { target = IntPtr.Zero; watch.Stop(); if (Visible) Hide(); }
     public void Away() { if (Visible) Hide(); }
