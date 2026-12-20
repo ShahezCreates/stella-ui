@@ -75,13 +75,13 @@ public static class CaptionFinder
         q.Enqueue((root, 0));
         Rectangle union = Rectangle.Empty; bool close = false;
         int visited = 0;
-        while (q.Count > 0 && visited < 500)
+        while (q.Count > 0 && visited < 1500)
         {
             var (e, depth) = q.Dequeue();
             if (depth >= 10) continue;
             UIA.IUIAutomationElement c = null;
             try { c = walker.GetFirstChildElement(e); } catch { }
-            while (c != null && visited < 500)
+            while (c != null && visited < 1500)
             {
                 visited++;
                 Rectangle r = Rectangle.Empty;

@@ -924,11 +924,19 @@ public class CaptionButtons : LayeredWindow
         var found = CaptionFinder.Get(h, vb, IsZoomed(h), s);
         if (found.Known && !found.Buttons.IsEmpty)
         {
-            var ua = Rectangle.Intersect(Rectangle.Inflate(found.Buttons, (int)Math.Ceiling(1 * s), (int)Math.Ceiling(1 * s)), vb);
+            var fb = found.Buttons;
+            // if the app only told us about some of its buttons (say just Close), widen to all three, same size each
+            int expect = canMin || canMax ? 3 : 1;
+            if (found.Count < expect && fb.Width < 120 * s)
+            {
+                int one = Math.Max(fb.Width / Math.Max(1, found.Count), (int)(40 * s));
+                fb = Rectangle.FromLTRB(Math.Min(fb.Left, fb.Right - one * expect), fb.Top, fb.Right, fb.Bottom);
+            }
+            var ua = Rectangle.Intersect(Rectangle.Inflate(fb, (int)Math.Ceiling(2 * s), (int)Math.Ceiling(1 * s)), vb);
             if (vb.Right - ua.Right <= 8 * s) ua = Rectangle.FromLTRB(ua.Left, ua.Top, vb.Right, ua.Bottom);
             if (ua.Top - vb.Top <= 6 * s) ua = Rectangle.FromLTRB(ua.Left, vb.Top, ua.Right, ua.Bottom);
             btnH = ua.Height;
-            count = found.Count >= 2 || ua.Width >= 90 * s ? 3 : 1;
+            count = expect == 3 || ua.Width >= 90 * s ? 3 : 1;
             LogArea(h, "asked the app", vb, ua);
             return ua;
         }
