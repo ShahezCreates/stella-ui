@@ -78,6 +78,8 @@ public static class WindowFx
         settle = new Timer { Interval = 450 };
         settle.Tick += (_, _) => { settle.Stop(); if (Effects) Capture(fg, false); };
         caption = new CaptionButtons();
+        CaptionFinder.Start();
+        CaptionFinder.Found += h => { if (caption != null && caption.Target == h) caption.Follow(); };
         foreach (var w in AppWindows()) shownAt[w] = DateTime.MinValue;
         Apply();
         Focus(GetForegroundWindow(), false);
@@ -144,7 +146,7 @@ public static class WindowFx
                         if (!wasMin && Effects && (now - sn.At).TotalSeconds < 90) Play(new DisperseFx(sn)); else sn.Dispose();
                     }
                     if (h == fg) { caption.Detach(); fg = IntPtr.Zero; }
-                    if (ev == DESTROY) { known.Remove(h); shownAt.Remove(h); minimizedAt.Remove(h); restoredAt.Remove(h); }
+                    if (ev == DESTROY) { CaptionFinder.Forget(h); known.Remove(h); shownAt.Remove(h); minimizedAt.Remove(h); restoredAt.Remove(h); }
                     break;
                 case LOC:
                     if (h == fg && !moving && !IsIconic(h)) { Track(h, true); caption.Follow(); Settle(); }
@@ -917,6 +919,21 @@ public class CaptionButtons : LayeredWindow
         uint dpi = 0; try { dpi = GetDpiForWindow(h); } catch { }
         s = dpi > 0 ? dpi / 96f : DpiScaleAt(new Point(vb.Right - 40, vb.Top + 10));
         canMin = (st & 0x20000) != 0; canMax = (st & 0x10000) != 0;
+        bool coversScreen = vb.Left <= mon.Left && vb.Top <= mon.Top && vb.Right >= mon.Right && vb.Bottom >= mon.Bottom;
+        // first choice: ask the app where its buttons really are
+        var found = CaptionFinder.Get(h, vb, IsZoomed(h), s);
+        if (found.Known && !found.Buttons.IsEmpty)
+        {
+            var ua = Rectangle.Intersect(Rectangle.Inflate(found.Buttons, (int)Math.Ceiling(1 * s), (int)Math.Ceiling(1 * s)), vb);
+            if (vb.Right - ua.Right <= 8 * s) ua = Rectangle.FromLTRB(ua.Left, ua.Top, vb.Right, ua.Bottom);
+            if (ua.Top - vb.Top <= 6 * s) ua = Rectangle.FromLTRB(ua.Left, vb.Top, ua.Right, ua.Bottom);
+            btnH = ua.Height;
+            count = found.Count >= 2 || ua.Width >= 90 * s ? 3 : 1;
+            LogArea(h, "asked the app", vb, ua);
+            return ua;
+        }
+        // the app has no visible buttons (or we're still asking) and fills the screen: it's full screen, stay away
+        if (coversScreen && !(found.Known && found.Count < 0)) return Rectangle.Empty;
         Rectangle a = Rectangle.Empty; string how = "fallback";
         if (DwmGetWindowAttribute(h, 5 /*DWMWA_CAPTION_BUTTON_BOUNDS*/, out RECT cb, 16) == 0 && cb.Width > 30 * s && cb.Height > 12 * s && cb.Height < 80 * s && GetWindowRect(h, out var wr))
         {
@@ -939,14 +956,19 @@ public class CaptionButtons : LayeredWindow
         int want = strip > 0 ? Math.Min(strip, (int)(50 * s)) : chrome ? (int)(44 * s) : a.Bottom - vb.Top;
         a = Rectangle.FromLTRB(a.Left - (int)(4 * s), vb.Top, vb.Right - (int)(3 * s), Math.Max(a.Bottom, vb.Top + want));
         count = a.Width >= 90 * s ? 3 : 1;
-        string cls = ClassOf(h);
-        if (logged.Count < 40 && logged.Add(cls + how + IsZoomed(h)))
-            App.LogLine($"window buttons: {cls} ({how}, {(IsZoomed(h) ? "maximised" : "normal")}) window {vb} buttons {a} dpi {s:0.00}");
+        LogArea(h, how, vb, a);
         return a;
     }
 
+    void LogArea(IntPtr h, string how, Rectangle vb, Rectangle a)
+    {
+        string cls = ClassOf(h);
+        if (logged.Count < 60 && logged.Add(cls + how + IsZoomed(h) + a.Size))
+            App.LogLine($"window buttons: {cls} ({how}, {(IsZoomed(h) ? "maximised" : "normal")}) window {vb} buttons {a} dpi {s:0.00}");
+    }
+
     int btnH = 30;
-    IntPtr stripFor, sampledFor; Size stripSize; int stripH;
+    IntPtr sampledFor;
     /// <summary>How tall the title strip is, found by looking down a column just left of the buttons until the colour changes.</summary>
     int StripHeight(IntPtr h, Rectangle vb, Rectangle a)
     {
