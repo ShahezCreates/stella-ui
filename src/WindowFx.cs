@@ -910,7 +910,7 @@ public class CaptionButtons : LayeredWindow
         if (vb.IsEmpty) return Rectangle.Empty;
         var mon = Screen.FromHandle(h).Bounds;
         long st = Native.GetStyle(h);
-        if (vb.Left <= mon.Left && vb.Top <= mon.Top && vb.Right >= mon.Right && vb.Bottom >= mon.Bottom && (st & WS_CAPTION) != WS_CAPTION) return Rectangle.Empty;   // fullscreen
+        if (vb.Left <= mon.Left && vb.Top <= mon.Top && vb.Right >= mon.Right && vb.Bottom >= mon.Bottom && (st & WS_CAPTION) != WS_CAPTION && (st & 0x01000000 /*WS_MAXIMIZE*/) == 0 && !IsZoomed(h)) return Rectangle.Empty;   // real fullscreen (videos, games, F11), not just maximised
         uint dpi = 0; try { dpi = GetDpiForWindow(h); } catch { }
         s = dpi > 0 ? dpi / 96f : DpiScaleAt(new Point(vb.Right - 40, vb.Top + 10));
         canMin = (st & 0x20000) != 0; canMax = (st & 0x10000) != 0;
