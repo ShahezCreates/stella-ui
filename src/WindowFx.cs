@@ -847,7 +847,7 @@ public class CaptionButtons : LayeredWindow
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
 
     IntPtr target; Rectangle area; Color bg = Color.FromArgb(32, 32, 32); float s = 1;
-    int hover = -1, down = -1, ticks; bool inside, active = true; int count = 3; bool canMin = true, canMax = true;
+    int hover = -1, down = -1, ticks; bool inside, active = true, coverFull; int count = 3; bool canMin = true, canMax = true;
     readonly Timer watch = new() { Interval = 400 };
     static readonly HashSet<string> logged = new();
 
@@ -858,7 +858,7 @@ public class CaptionButtons : LayeredWindow
         {
             if (target == IntPtr.Zero) { watch.Stop(); return; }
             if (!IsWindow(target) || IsIconic(target) || !IsWindowVisible(target)) { Away(); return; }
-            if (++ticks % 3 == 0) Resample();
+            if (++ticks % 3 == 0 || coverFull) Resample();
             bool act = IsActive();
             if (!Visible) Follow(); else if (act != active) { active = act; Render(); }
         };
@@ -920,8 +920,9 @@ public class CaptionButtons : LayeredWindow
         s = dpi > 0 ? dpi / 96f : DpiScaleAt(new Point(vb.Right - 40, vb.Top + 10));
         canMin = (st & 0x20000) != 0; canMax = (st & 0x10000) != 0;
         bool coversScreen = vb.Left <= mon.Left && vb.Top <= mon.Top && vb.Right >= mon.Right && vb.Bottom >= mon.Bottom;
+        coverFull = coversScreen;
         // first choice: ask the app where its buttons really are
-        var found = CaptionFinder.Get(h, vb, IsZoomed(h), s);
+        var found = CaptionFinder.Get(h, vb, IsZoomed(h), s, coversScreen ? 0.35 : 3);   // full-screen apps slide their bar in and out: look often
         if (found.Known && !found.Buttons.IsEmpty)
         {
             var fb = found.Buttons;
@@ -1036,7 +1037,7 @@ public class CaptionButtons : LayeredWindow
         finally { ReleaseDC(IntPtr.Zero, dc); }
     }
 
-    public void Resample() { if (Visible) { var old = bg; Sample(); var a = target != IntPtr.Zero ? ButtonArea(target) : area; if (a != area && !a.IsEmpty) Follow(); else if (old != bg) Render(); } }
+    public void Resample() { if (target == IntPtr.Zero) return; var a = ButtonArea(target); if (a.IsEmpty) { Away(); return; } if (!Visible || a != area) { Follow(); return; } var old = bg; Sample(); if (old != bg) Render(); }
 
     RectangleF Circle(int i)
     {

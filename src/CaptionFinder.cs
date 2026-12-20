@@ -31,10 +31,10 @@ public static class CaptionFinder
     }
 
     /// <summary>What we know about this window's buttons. Asks again in the background when the window changed or the answer is old.</summary>
-    public static Result Get(IntPtr h, Rectangle vb, bool zoomed, float s)
+    public static Result Get(IntPtr h, Rectangle vb, bool zoomed, float s, double maxAge = 3)
     {
         results.TryGetValue(h, out var r);
-        bool stale = !r.Known || r.Size != vb.Size || r.Zoomed != zoomed || (DateTime.Now - r.At).TotalSeconds > 3;
+        bool stale = !r.Known || r.Size != vb.Size || r.Zoomed != zoomed || (DateTime.Now - r.At).TotalSeconds > maxAge;
         if (stale && worker != null && pending.TryAdd(h, true))
             if (!queue.TryAdd((h, vb, zoomed, s))) pending.TryRemove(h, out _);
         if (r.Known && (r.Size != vb.Size || r.Zoomed != zoomed)) r.Known = false;   // the old answer is for another size
@@ -94,7 +94,7 @@ public static class CaptionFinder
                     try { name = (c.CurrentName ?? "").ToLowerInvariant(); } catch { }
                     try { id = (c.CurrentAutomationId ?? "").ToLowerInvariant(); } catch { }
                     bool off = false; try { off = c.CurrentIsOffscreen != 0; } catch { }
-                    if (type == 50000 /*Button*/ && !off && r.Top - vb.Top < 24 * s && r.Height < 90 * s && r.Width < 120 * s)
+                    if (type == 50000 /*Button*/ && !off && r.Top >= vb.Top - 2 && r.Bottom > vb.Top + 6 * s && r.Top - vb.Top < 24 * s && r.Height < 90 * s && r.Width < 120 * s)
                     {
                         string k = name + "|" + id;
                         fullscreen = k.Contains("full screen") || k.Contains("fullscreen");   // Edge's "Exit full screen" sits where Restore would
