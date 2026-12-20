@@ -255,14 +255,76 @@ public class MusicWindow : Form
 
     // ---- light at the edges, like the Gemini ads: a clean band of light hugging the edge, three calm colours
     //      flowing along it, brighter and longer where the sound is (left / right / punch on top / body at the bottom) ----
-    static readonly Color[] Gem = { Color.FromArgb(66, 133, 244), Color.FromArgb(155, 114, 203), Color.FromArgb(217, 101, 158) };
+    // colour families: always a few shades of one mood, never a rainbow
+    static readonly (string name, float hue, bool lively, Color[] c)[] Families =
+    {
+        ("gemini",  250, true,  new[] { Color.FromArgb(66, 133, 244), Color.FromArgb(155, 114, 203), Color.FromArgb(217, 101, 158) }),
+        ("emerald", 140, false, new[] { Color.FromArgb(46, 160, 110), Color.FromArgb(120, 210, 140), Color.FromArgb(30, 120, 90) }),
+        ("rose",    335, true,  new[] { Color.FromArgb(236, 112, 160), Color.FromArgb(250, 160, 190), Color.FromArgb(200, 70, 130) }),
+        ("sunset",   35, true,  new[] { Color.FromArgb(255, 176, 60), Color.FromArgb(255, 120, 60), Color.FromArgb(255, 210, 110) }),
+        ("violet",  275, false, new[] { Color.FromArgb(140, 100, 230), Color.FromArgb(185, 140, 255), Color.FromArgb(105, 70, 190) }),
+        ("earth",    25, false, new[] { Color.FromArgb(176, 120, 80), Color.FromArgb(214, 160, 110), Color.FromArgb(130, 86, 60) }),
+        ("ocean",   195, false, new[] { Color.FromArgb(40, 170, 210), Color.FromArgb(90, 210, 220), Color.FromArgb(40, 110, 200) }),
+        ("crimson",   0, true,  new[] { Color.FromArgb(230, 70, 80), Color.FromArgb(255, 120, 100), Color.FromArgb(180, 40, 70) }),
+    };
+    int famCur = -1, famNext = -1; float famK = 1; double famAt; string famSong; float famEnergy;
+
+    /// <summary>Picks the colour family that suits the song right now: calm parts get calm families
+    /// (greens, ocean, violet, earth), intense parts lively ones (Gemini, rose, sunset, crimson), nearest to the album's colour.</summary>
+    int PickFamily(bool lively, int avoid)
+    {
+        float hue = c1.GetHue(), sat = c1.GetSaturation();
+        int best = 0; float bestD = float.MaxValue;
+        for (int i = 0; i < Families.Length; i++)
+        {
+            if (Families[i].lively != lively || i == avoid) continue;
+            float d = Math.Abs(Families[i].hue - hue); d = Math.Min(d, 360 - d);
+            if (sat < 0.15f) d = (i * 37 + (famSong?.Length ?? 0) * 11) % 180;   // grey artwork: vary by song
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    void UpdateFamily(double t)
+    {
+        var m = App.Media.Current;
+        string song = m?.title + "|" + m?.artist;
+        bool lively = energy > 0.42f;
+        if (famCur < 0 || song != famSong)
+        {
+            famSong = song;
+            int f = PickFamily(lively, -1);
+            if (famCur < 0) { famCur = f; famK = 1; } else if (f != famCur) { famNext = f; famK = 0; }
+            famAt = t; famEnergy = energy;
+        }
+        else if (famK >= 1 && t - famAt > 12)
+        {
+            // the mood moved (a drop, a quiet bridge), or it's been a while: drift to another family of that mood
+            bool moodChanged = Math.Abs(energy - famEnergy) > 0.18f && (energy > 0.42f) != Families[famCur].lively;
+            if (moodChanged || t - famAt > 40)
+            {
+                int f = PickFamily(lively, famCur);
+                if (f != famCur) { famNext = f; famK = 0; }
+                famAt = t; famEnergy = energy;
+            }
+        }
+        if (famK < 1 && famNext >= 0)
+        {
+            famK = Math.Min(1, famK + 0.012f);   // about two seconds of cross-fade
+            if (famK >= 1) { famCur = famNext; famNext = -1; }
+        }
+    }
+
     void DrawEdges(Graphics g, int W, int H, double t)
     {
         float neon = Math.Clamp((energy - 0.35f) / 0.35f, 0, 1);
-        // the three colours: Gemini's blue, violet and rose, leaning a little towards the album's colour
+        UpdateFamily(t);
+        // the three colours of the current family (cross-fading into the next one), with a hint of the album's colour
         Color P(int i, float k)
         {
-            var c = Look.Mix(Gem[i], c1, 0.18f);
+            var c = Families[famCur].c[i];
+            if (famNext >= 0) c = Look.Mix(c, Families[famNext].c[i], famK);
+            c = Look.Mix(c, c1, 0.12f);
             return Look.Mix(c, Color.White, 0.10f * neon * k);
         }
         void Edge(int side, float raw, double phase)
