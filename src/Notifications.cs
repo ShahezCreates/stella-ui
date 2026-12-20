@@ -246,7 +246,7 @@ public class NotifyCard : LayeredWindow
     DateTime last = DateTime.Now, leftAt;
     public bool Leaving;
     bool hover, closeHover; Point downAt; bool dragging; float dragX;
-    RectangleF closeRect;
+    RectangleF closeRect, cardRect;
     readonly Bitmap icon;
 
     public NotifyCard(Toast toast)
@@ -308,7 +308,18 @@ public class NotifyCard : LayeredWindow
 
     void Frame()
     {
+        try { FrameCore(); }
+        catch (Exception ex) { App.LogLine("notifications: card error, closing it: " + ex.Message); timer.Stop(); try { Close(); } catch { } }
+    }
+
+    void FrameCore()
+    {
         var now = DateTime.Now;
+        // pointing at the card pauses it, judged from where the cursor really is (a missed mouse-leave can't pin it)
+        var cur = Cursor.Position;
+        hover = !Leaving && cardRect.Contains(cur.X - Left, cur.Y - Top);
+        if (!hover) closeHover = false;
+        if (!Leaving && (now - born).TotalSeconds > 45) Leave();   // never hang around for ever
         double dt = Math.Min(0.1, (now - last).TotalSeconds); last = now;
         if (!hover && !Leaving) lived += dt;
         if (!Leaving && lived > life) Leave();
@@ -334,6 +345,7 @@ public class NotifyCard : LayeredWindow
             float w = (float)(pw + (cw - pw) * k), h = (float)(ph + (ch - ph) * k);
             float top = (float)((34 * s + y) * Math.Min(1, k * 1.2)) ;
             var r = new RectangleF((W - w) / 2 + dragX, top, w, h);
+            cardRect = r;
             float rad = Math.Min(h / 2, 24 * s);
             double alpha = Math.Min(1, open * 4) * (1 - leave) * (1 - Math.Min(1, Math.Abs(dragX) / (180 * s)));
             int A(double a) => (int)Math.Clamp(a * alpha, 0, 255);
@@ -367,8 +379,8 @@ public class NotifyCard : LayeredWindow
                     using (var gp = new Pen(lb, (1.5f + i * 4) * s) { LineJoin = LineJoin.Round })
                     {
                         var c2 = g.Save();
-                        using var glow = new GraphicsPath(); glow.AddPath(path, false);
-                        g.DrawPath(new Pen(Color.FromArgb(A(30 * (1 - sweep) / i), 155, 114, 203), (2 + i * 6) * s), path);
+                        using var halo = new Pen(Color.FromArgb(A(30 * (1 - sweep) / i), 155, 114, 203), (2 + i * 6) * s);
+                        g.DrawPath(halo, path);
                         g.Restore(c2);
                     }
                 using var pen = new Pen(lb, 1.4f * s);
