@@ -17,7 +17,7 @@ public static class CaptionFinder
     static readonly ConcurrentDictionary<IntPtr, Result> results = new();
     static readonly BlockingCollection<(IntPtr h, Rectangle vb, bool zoomed, float s)> queue = new(8);
     static readonly ConcurrentDictionary<IntPtr, bool> pending = new();
-    static Thread worker;
+    static Thread worker; static int logs;
     static SynchronizationContext ui;
     public static event Action<IntPtr> Found;
 
@@ -47,7 +47,7 @@ public static class CaptionFinder
     {
         UIA.IUIAutomation auto = null;
         try { auto = new UIA.CUIAutomation8(); } catch { try { auto = new UIA.CUIAutomation(); } catch (Exception ex) { App.LogError(ex); return; } }
-        UIA.IUIAutomationTreeWalker walker = auto.RawViewWalker;
+        UIA.IUIAutomationTreeWalker walker = auto.ControlViewWalker;   // what's really shown (hidden bars drop out of it)
         foreach (var job in queue.GetConsumingEnumerable())
         {
             var res = new Result { At = DateTime.Now, Size = job.vb.Size, Zoomed = job.zoomed };
@@ -58,6 +58,7 @@ public static class CaptionFinder
             }
             catch { res.Known = true; res.Buttons = Rectangle.Empty; res.Count = -1; }
             results.TryGetValue(job.h, out var before);
+            if (logs < 40 && (before.Buttons != res.Buttons || !before.Known)) { logs++; App.LogLine($"caption finder: {Native.ClassOf(job.h)} -> {(res.Buttons.IsEmpty ? "no buttons showing" : res.Count + " buttons " + res.Buttons)}"); }
             res.EverFound = before.EverFound || (res.Known && !res.Buttons.IsEmpty);
             results[job.h] = res;
             pending.TryRemove(job.h, out _);
