@@ -253,78 +253,70 @@ public class MusicWindow : Form
         DrawCard(g, W, H, m, t);
     }
 
-    // ---- light at the edges: glows that sit where the sound is, big and bright when the song is, in colours that follow its vibe ----
-    static readonly Color[] Gem = { Color.FromArgb(66, 133, 244), Color.FromArgb(155, 114, 203), Color.FromArgb(217, 101, 158), Color.FromArgb(255, 160, 90) };
-    float hue = -1, lastFlash;
-    double lastEdgeT;
+    // ---- light at the edges, like the Gemini ads: a clean band of light hugging the edge, three calm colours
+    //      flowing along it, brighter and longer where the sound is (left / right / punch on top / body at the bottom) ----
+    static readonly Color[] Gem = { Color.FromArgb(66, 133, 244), Color.FromArgb(155, 114, 203), Color.FromArgb(217, 101, 158) };
     void DrawEdges(Graphics g, int W, int H, double t)
     {
-        float neon = Math.Clamp((energy - 0.30f) / 0.3f, 0, 1);
-        // the colour wheel drifts slowly in quiet parts, faster when loud, and jumps on beats
-        if (hue < 0) hue = c1.GetHue();
-        double dt = Math.Clamp(t - lastEdgeT, 0, 0.1); lastEdgeT = t;
-        bool beat = flash > 0.99f && lastFlash <= 0.99f; lastFlash = flash;
-        hue = (float)((hue + dt * (8 + 70 * energy) + (beat ? 34 : 0)) % 360);
-        // soft pastels when calm, saturated neon when it's intense
-        Color Vibe(double offset, float k)
+        float neon = Math.Clamp((energy - 0.35f) / 0.35f, 0, 1);
+        // the three colours: Gemini's blue, violet and rose, leaning a little towards the album's colour
+        Color P(int i, float k)
         {
-            float h = (float)((hue + offset + 360) % 360);
-            float sat = 0.55f + 0.45f * neon, lig = 0.70f - 0.16f * neon + 0.06f * k;
-            var c = Look.FromHsl(h, sat, lig);
-            return Look.Mix(c, c1, 0.22f * (1 - neon));
+            var c = Look.Mix(Gem[i], c1, 0.18f);
+            return Look.Mix(c, Color.White, 0.10f * neon * k);
         }
-        void Glow(int side, float raw, double phase)
+        void Edge(int side, float raw, double phase)
         {
-            float k = (float)Math.Pow(Math.Clamp(raw * 1.3f, 0, 1), 0.65);
+            float k = (float)Math.Pow(Math.Clamp(raw * 1.15f, 0, 1), 0.8);
             if (k < 0.03f) return;
             bool horiz = side is 0 or 2;
             float span = horiz ? W : H;
-            float len = span * (0.28f + 0.62f * k);
-            float centre = (float)(span * (0.5 + 0.22 * Math.Sin(t * (0.21 + side * 0.04) + phase)));
-            float depth = (70 + 260 * k + 120 * neon * k) * s;
-            // two wide, soft pools of light per side, each its own colour
-            for (int j = 0; j < 2; j++)
-            {
-                float c = centre + (j == 0 ? -0.22f : 0.22f) * len;
-                float l2 = len * 0.75f;
-                var col = Vibe(phase * 40 + j * 70 + side * 25, k);
-                RectangleF el = side switch
-                {
-                    0 => new RectangleF(c - l2 / 2, -depth, l2, depth * 2),
-                    2 => new RectangleF(c - l2 / 2, H - depth, l2, depth * 2),
-                    1 => new RectangleF(W - depth, c - l2 / 2, depth * 2, l2),
-                    _ => new RectangleF(-depth, c - l2 / 2, depth * 2, l2),
-                };
-                using var gp = new GraphicsPath();
-                gp.AddEllipse(el);
-                int a = (int)Math.Clamp((70 + 120 * neon) * k + 30 * flash * k, 0, 220);
-                using var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(a, col), SurroundColors = new[] { Color.FromArgb(0, col) }, FocusScales = new PointF(0.15f, 0.15f) };
-                g.FillPath(pb, gp);
-            }
-            // a bright line right on the edge, flowing through the colours
-            PointF pa, pb2;
+            float len = span * (0.40f + 0.50f * k);
+            float centre = (float)(span * (0.5 + 0.16 * Math.Sin(t * (0.16 + side * 0.03) + phase)));
+            float depth = (22 + 80 * k) * s;
+            float peak = 60 + 95 * k + 25 * neon * k;          // medium: never a wash of colour
+            // which way the colours run along this edge drifts slowly
+            float flow = (float)((t * 0.08 + phase * 0.3) % 1.0);
+            int i0 = (int)(flow * 3) % 3;
+            var c0 = P(i0, k); var cm = P((i0 + 1) % 3, k); var c2 = P((i0 + 2) % 3, k);
+            PointF a, b;
             switch (side)
             {
-                case 0: pa = new(centre - len / 2, 0); pb2 = new(centre + len / 2, 0); break;
-                case 2: pa = new(centre - len / 2, H); pb2 = new(centre + len / 2, H); break;
-                case 1: pa = new(W, centre - len / 2); pb2 = new(W, centre + len / 2); break;
-                default: pa = new(0, centre - len / 2); pb2 = new(0, centre + len / 2); break;
+                case 0: a = new(centre - len / 2, 0); b = new(centre + len / 2, 0); break;
+                case 2: a = new(centre - len / 2, H); b = new(centre + len / 2, H); break;
+                case 1: a = new(W, centre - len / 2); b = new(W, centre + len / 2); break;
+                default: a = new(0, centre - len / 2); b = new(0, centre + len / 2); break;
             }
-            var cols = new[] { Vibe(0, k), Vibe(60, k), Vibe(120, k), Vibe(180, k) };
-            foreach (var (w, al) in new (float w, float a)[] { (60 * k, 0.18f), (24 * k, 0.4f), (9, 0.7f + 0.3f * neon), (3, 1f) })
+            ColorBlend Blend(float alpha) => new()
             {
-                using var br = new LinearGradientBrush(pa, pb2, Color.Black, Color.Black);
-                br.InterpolationColors = new ColorBlend
+                Positions = new[] { 0f, 0.25f, 0.5f, 0.75f, 1f },
+                Colors = new[] { Color.FromArgb(0, c0), Color.FromArgb((int)(alpha * 0.8f), c0), Color.FromArgb((int)alpha, cm), Color.FromArgb((int)(alpha * 0.8f), c2), Color.FromArgb(0, c2) },
+            };
+            // the band: thin slices from the edge inwards, each fainter, so it fades smoothly into the screen
+            const int slices = 12;
+            float sl = depth / slices;
+            for (int j = slices - 1; j >= 0; j--)
+            {
+                float f = j / (float)slices;
+                float al = peak * (float)Math.Pow(1 - f, 2.2);
+                if (al < 2) continue;
+                using var br = new LinearGradientBrush(a, b, Color.Black, Color.Black) { InterpolationColors = Blend(al) };
+                float off = j * sl;
+                RectangleF r = side switch
                 {
-                    Positions = new[] { 0f, 0.22f, 0.5f, 0.78f, 1f },
-                    Colors = new[] { Color.FromArgb(0, cols[0]), A(cols[1], al, k), A(cols[2], al, k), A(cols[3], al, k), Color.FromArgb(0, cols[0]) },
+                    0 => new RectangleF(a.X, off, len, sl + 1),
+                    2 => new RectangleF(a.X, H - off - sl - 1, len, sl + 1),
+                    1 => new RectangleF(W - off - sl - 1, a.Y, sl + 1, len),
+                    _ => new RectangleF(off, a.Y, sl + 1, len),
                 };
-                using var p = new Pen(br, Math.Max(1, w * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-                g.DrawLine(p, pa, pb2);
+                g.FillRectangle(br, r);
             }
+            // a fine bright line right on the edge
+            using (var br = new LinearGradientBrush(a, b, Color.Black, Color.Black) { InterpolationColors = Blend(Math.Min(255, 150 + 100 * k)) })
+            using (var pen = new Pen(br, 2.2f * s))
+                g.DrawLine(pen, a, b);
         }
-        static Color A(Color c, float al, float k) => Color.FromArgb((int)Math.Clamp(255 * al * (0.5f + 0.5f * k), 0, 255), c);
-        Glow(3, eL, 0.0); Glow(1, eR, 2.1); Glow(0, eT, 4.2); Glow(2, eB, 1.3);
+        Edge(3, eL, 0.0); Edge(1, eR, 2.1); Edge(0, eT, 4.2); Edge(2, eB, 1.3);
     }
 
     void DrawClock(Graphics g, int W)
