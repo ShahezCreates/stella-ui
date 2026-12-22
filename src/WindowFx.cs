@@ -398,7 +398,10 @@ public abstract class Fx : LayeredWindow
     /// <summary>A real window kept invisible while the effect plays; shown again at the end.</summary>
     public IntPtr Reveal; public long RevealEx;
     Bitmap frame; bool counted, done;
-    IntPtr memDc, dib, oldObj;
+    protected IntPtr memDc; IntPtr dib, oldObj;
+    [StructLayout(LayoutKind.Sequential)] protected struct BF { public byte Op, Flags, Alpha, Format; }
+    [DllImport("msimg32.dll")] protected static extern bool AlphaBlend(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, BF bf);
+    [DllImport("gdi32.dll")] protected static extern bool GdiFlush();
 
     protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x20 /*transparent to clicks*/ | 0x08000000; return cp; } }
 
@@ -663,7 +666,7 @@ public class DisperseFx : Fx
 public class BlackHoleFx : Fx
 {
     readonly Snap sn; readonly PointF hole; readonly bool back; readonly ImageAttributes wrap = new();
-    const int N = 48;
+    const int N = 30;
 
     public BlackHoleFx(Snap snap, bool reverse = false)
     {
@@ -776,28 +779,56 @@ public class ZoomFx : Fx
         opacity = 0;
     }
 
+    IntPtr picDc, picBmp, picOld;
+
     protected override void Draw(Graphics g, double k)
     {
         var r = sn.Rect;
         // a fast start and a long soft landing, with the slightest overshoot
         double e = 1 - Math.Pow(1 - k, 4);
         double sc = 0.84 + 0.16 * e + 0.012 * Math.Sin(Math.PI * Math.Clamp((k - 0.45) / 0.55, 0, 1));
-        float w = (float)(r.Width * sc), h = (float)(r.Height * sc);
+        if (k > 0.93) sc = 1;   // land pixel-exact
+        int w = (int)Math.Round(r.Width * sc), h = (int)Math.Round(r.Height * sc);
         float cx = r.Left + r.Width / 2f - area.Left, cy = r.Top + r.Height / 2f - area.Top + (float)(14 * s * (1 - e));
-        var dst = new RectangleF(cx - w / 2, cy - h / 2, w, h);
-        // shadow
-        for (int i = 3; i >= 1; i--)
+        var dst = new Rectangle((int)(cx - w / 2f), (int)(cy - h / 2f), w, h);
+        // shadow round the edge only (never fill under the picture: that's most of the cost on a big window)
+        var mon = Screen.FromRectangle(r).Bounds;
+        if (r.Width < mon.Width - 8 || r.Height < mon.Height - 8)
         {
-            using var sp = Round(RectangleF.Inflate(new RectangleF(dst.X, dst.Y + 6 * s, dst.Width, dst.Height), i * 6 * s, i * 6 * s), (10 + i * 6) * s);
-            using var sb = new SolidBrush(Color.FromArgb(18, 0, 0, 0));
-            g.FillPath(sb, sp);
+            g.SetClip(dst, CombineMode.Exclude);
+            for (int i = 3; i >= 1; i--)
+            {
+                using var sp = Round(RectangleF.Inflate(new RectangleF(dst.X, dst.Y + 6 * s, dst.Width, dst.Height), i * 6 * s, i * 6 * s), (10 + i * 6) * s);
+                using var sb = new SolidBrush(Color.FromArgb(18, 0, 0, 0));
+                g.FillPath(sb, sp);
+            }
+            g.ResetClip();
         }
-        g.InterpolationMode = k > 0.9 ? InterpolationMode.HighQualityBilinear : InterpolationMode.Bilinear;
-        g.DrawImage(sn.Bmp, dst);
+        g.Flush(FlushIntention.Sync);
+        // the picture itself is scaled by GDI (many times faster than GDI+ for a full-screen window)
+        if (picDc == IntPtr.Zero)
+        {
+            picBmp = sn.Bmp.GetHbitmap(Color.FromArgb(0));
+            picDc = CreateCompatibleDC(memDc);
+            picOld = SelectObject(picDc, picBmp);
+        }
+        AlphaBlend(memDc, dst.X, dst.Y, dst.Width, dst.Height, picDc, 0, 0, sn.Bmp.Width, sn.Bmp.Height, new BF { Op = 0, Flags = 0, Alpha = 255, Format = 1 });
+        GdiFlush();
         opacity = (byte)Math.Clamp(255 * Math.Min(1, k / 0.55), 0, 255);
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) sn?.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            base.Dispose(disposing);   // stops the drawing thread first
+            if (picDc != IntPtr.Zero) { SelectObject(picDc, picOld); DeleteDC(picDc); picDc = IntPtr.Zero; }
+            if (picBmp != IntPtr.Zero) { DeleteObject(picBmp); picBmp = IntPtr.Zero; }
+            sn?.Dispose();
+            return;
+        }
+        base.Dispose(disposing);
+    }
 }
 
 /// <summary>Maximise / restore: a glowing glass outline morphs from the old size to the new one.</summary>
