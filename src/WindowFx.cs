@@ -382,10 +382,14 @@ public static class WindowFx
     {
         if (!started || !Effects) return;
         var h = GetForegroundWindow();
-        if (!IsApp(h, true)) return;
-        var sn = Grab(h);
-        if (sn == null) return;
-        try { ui.BeginInvoke(new Action(() => { if (!started) { sn.Dispose(); return; } snap?.Dispose(); snap = sn; })); } catch { sn.Dispose(); }
+        // never hold up the keyboard: take the picture on another thread while the key goes on to the app
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            if (!IsApp(h, true)) return;
+            var sn = Grab(h);
+            if (sn == null) return;
+            try { ui.BeginInvoke(new Action(() => { if (!started || !IsWindow(h)) { sn.Dispose(); return; } snap?.Dispose(); snap = sn; })); } catch { sn.Dispose(); }
+        });
     }
 
     static Timer tidy; static int tidyLogs;
