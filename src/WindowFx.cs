@@ -357,6 +357,14 @@ public static class WindowFx
         catch (Exception ex) { App.LogError(ex); }
     }
 
+    static Timer tidy;
+    /// <summary>After a burst of effects, give their big picture buffers back to Windows.</summary>
+    internal static void AfterEffect()
+    {
+        if (tidy == null) { tidy = new Timer { Interval = 2500 }; tidy.Tick += (_, _) => { tidy.Stop(); if (Active > 0) { tidy.Start(); return; } System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }; }
+        tidy.Stop(); tidy.Start();
+    }
+
     static Snap Take() { var s = snap; snap = null; return s; }
 
     static void Play(Fx fx, bool counts = true)
@@ -402,6 +410,20 @@ public abstract class Fx : LayeredWindow
     [StructLayout(LayoutKind.Sequential)] protected struct BF { public byte Op, Flags, Alpha, Format; }
     [DllImport("msimg32.dll")] protected static extern bool AlphaBlend(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, BF bf);
     [DllImport("gdi32.dll")] protected static extern bool GdiFlush();
+    readonly List<(IntPtr dc, IntPtr bmp, IntPtr old)> gdiPics = new();
+    /// <summary>A GDI copy of a picture, so it can be stretched with AlphaBlend (far faster than GDI+ for big windows).</summary>
+    protected IntPtr PicDc(Bitmap b)
+    {
+        var hb = b.GetHbitmap(Color.FromArgb(0));
+        var dc = CreateCompatibleDC(memDc);
+        gdiPics.Add((dc, hb, SelectObject(dc, hb)));
+        return dc;
+    }
+    protected void Blend(int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, int alpha = 255)
+    {
+        if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0) return;
+        AlphaBlend(memDc, x, y, w, h, src, sx, sy, sw, sh, new BF { Op = 0, Flags = 0, Alpha = (byte)Math.Clamp(alpha, 0, 255), Format = 1 });
+    }
 
     protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x20 /*transparent to clicks*/ | 0x08000000; return cp; } }
 
@@ -561,6 +583,9 @@ public abstract class Fx : LayeredWindow
             StopWorker();
             ShowReal();
             frame?.Dispose();
+            foreach (var (dc, bmp, old) in gdiPics) { SelectObject(dc, old); DeleteDC(dc); DeleteObject(bmp); }
+            gdiPics.Clear();
+            WindowFx.AfterEffect();
             if (counted) { counted = false; WindowFx.Active--; timeEndPeriod(1); }
             if (memDc != IntPtr.Zero) { if (oldObj != IntPtr.Zero) SelectObject(memDc, oldObj); DeleteDC(memDc); memDc = IntPtr.Zero; }
             if (dib != IntPtr.Zero) { DeleteObject(dib); dib = IntPtr.Zero; }
@@ -658,7 +683,7 @@ public class DisperseFx : Fx
         }
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) sn?.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) sn?.Dispose(); }
 }
 
 /// <summary>Minimise: a small black hole opens near the bottom and the window is pulled down into it, twisting as it goes.
@@ -666,7 +691,8 @@ public class DisperseFx : Fx
 public class BlackHoleFx : Fx
 {
     readonly Snap sn; readonly PointF hole; readonly bool back; readonly ImageAttributes wrap = new();
-    const int N = 30;
+    const int N = 80;
+    IntPtr picDc, inkDc;
 
     public BlackHoleFx(Snap snap, bool reverse = false)
     {
@@ -712,24 +738,22 @@ public class BlackHoleFx : Fx
             cs[j] = Lerp(ox + W / 2, hx, e) + (float)(Math.Sin(e * Math.PI) * Math.Sin(v * 6 + k * 9) * 26 * s);
             ws[j] = Lerp(W, 2 * s, Math.Pow(e, 0.75));
         }
-        float srcH = bmp.Height / (float)N;
-        var saveMode = g.SmoothingMode;
-        g.SmoothingMode = SmoothingMode.None;
-        using var shadeBrush = new SolidBrush(Color.Black);
+        // strips are stretched by GDI, and darkened by blending a black pixel over them
+        g.Flush(FlushIntention.Sync);
+        if (picDc == IntPtr.Zero) { picDc = PicDc(bmp); using var px = new Bitmap(1, 1, PixelFormat.Format32bppPArgb); px.SetPixel(0, 0, Color.FromArgb(255, 4, 2, 10)); inkDc = PicDc(px); }
+        double srcH = bmp.Height / (double)N;
         for (int i = 0; i < N; i++)
         {
             double e = (es[i] + es[i + 1]) / 2;
             if (e > 0.985) continue;
-            float top = ys[i], bot = Math.Max(ys[i + 1], top + 0.8f) + 0.6f;
-            float w = ws[i];
-            var pts = new[] { new PointF(cs[i] - w / 2, top), new PointF(cs[i] + w / 2, top), new PointF(cs[i + 1] - w / 2, bot) };
-            if (e < 0.02) { g.DrawImage(bmp, pts, new RectangleF(0, i * srcH, bmp.Width, srcH), GraphicsUnit.Pixel); continue; }
-            g.DrawImage(bmp, pts, new RectangleF(0, i * srcH, bmp.Width, srcH), GraphicsUnit.Pixel, wrap);
-            // darker as it nears the hole
-            shadeBrush.Color = Color.FromArgb((int)(215 * e), 4, 2, 10);
-            g.FillPolygon(shadeBrush, new[] { pts[0], pts[1], new PointF(pts[2].X + w, bot), pts[2] });
+            int top = (int)Math.Floor(ys[i]), bot = (int)Math.Ceiling(Math.Max(ys[i + 1], ys[i] + 1));
+            float c = (cs[i] + cs[i + 1]) / 2, w = (ws[i] + ws[i + 1]) / 2;
+            int x = (int)Math.Round(c - w / 2), wi = Math.Max(1, (int)Math.Round(w));
+            int sy = (int)Math.Round(i * srcH), sh = Math.Max(1, (int)Math.Round((i + 1) * srcH) - sy);
+            Blend(x, top, wi, bot - top, picDc, 0, sy, bmp.Width, sh);
+            if (e >= 0.02) Blend(x, top, wi, bot - top, inkDc, 0, 0, 1, 1, (int)(215 * e));
         }
-        g.SmoothingMode = saveMode;
+        GdiFlush();
 
         if (R > 0.5f)
         {
@@ -762,7 +786,7 @@ public class BlackHoleFx : Fx
         g.Restore(st);
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) { sn?.Dispose(); wrap.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) { sn?.Dispose(); wrap.Dispose(); } }
 }
 
 /// <summary>Open: the new window grows smoothly from a little smaller to its full size while fading in,
@@ -779,7 +803,7 @@ public class ZoomFx : Fx
         opacity = 0;
     }
 
-    IntPtr picDc, picBmp, picOld;
+    IntPtr picDc;
 
     protected override void Draw(Graphics g, double k)
     {
@@ -806,13 +830,8 @@ public class ZoomFx : Fx
         }
         g.Flush(FlushIntention.Sync);
         // the picture itself is scaled by GDI (many times faster than GDI+ for a full-screen window)
-        if (picDc == IntPtr.Zero)
-        {
-            picBmp = sn.Bmp.GetHbitmap(Color.FromArgb(0));
-            picDc = CreateCompatibleDC(memDc);
-            picOld = SelectObject(picDc, picBmp);
-        }
-        AlphaBlend(memDc, dst.X, dst.Y, dst.Width, dst.Height, picDc, 0, 0, sn.Bmp.Width, sn.Bmp.Height, new BF { Op = 0, Flags = 0, Alpha = 255, Format = 1 });
+        if (picDc == IntPtr.Zero) picDc = PicDc(sn.Bmp);
+        Blend(dst.X, dst.Y, dst.Width, dst.Height, picDc, 0, 0, sn.Bmp.Width, sn.Bmp.Height);
         GdiFlush();
         opacity = (byte)Math.Clamp(255 * Math.Min(1, k / 0.55), 0, 255);
     }
@@ -822,8 +841,6 @@ public class ZoomFx : Fx
         if (disposing)
         {
             base.Dispose(disposing);   // stops the drawing thread first
-            if (picDc != IntPtr.Zero) { SelectObject(picDc, picOld); DeleteDC(picDc); picDc = IntPtr.Zero; }
-            if (picBmp != IntPtr.Zero) { DeleteObject(picBmp); picBmp = IntPtr.Zero; }
             sn?.Dispose();
             return;
         }
