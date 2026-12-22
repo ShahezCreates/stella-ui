@@ -54,7 +54,7 @@ public static class WindowFx
             var h = SetWinEventHook(a, b, IntPtr.Zero, proc, 0, 0, 0x2 /*OUTOFCONTEXT | SKIPOWNPROCESS*/);
             if (h != IntPtr.Zero) hooks.Add(h);
         }
-        refresh = new Timer { Interval = 4000 };
+        refresh = new Timer { Interval = 2500 };
         refresh.Tick += (_, _) => { if (Effects) Capture(fg, false); caption?.Resample(); };
         refresh.Start();
         // self-heal: if the buttons ever lose their window while an app is in front, put them back
@@ -76,7 +76,7 @@ public static class WindowFx
         };
         heal.Start();
         settle = new Timer { Interval = 450 };
-        settle.Tick += (_, _) => { settle.Stop(); if (Effects) Capture(fg, false); };
+        settle.Tick += (_, _) => { settle.Stop(); if (!Effects) return; if (Active > 0 || hidden.ContainsKey(fg)) { settle.Interval = 250; settle.Start(); return; } settle.Interval = 450; Capture(fg, false); };
         caption = new CaptionButtons();
         CaptionFinder.Start();
         CaptionFinder.Found += h => { if (caption != null && caption.Target == h) caption.Follow(); };
@@ -139,6 +139,8 @@ public static class WindowFx
                 case CLOAKED:
                 case HIDE:
                 case DESTROY:
+                    if (h == fg && (snap == null || snap.Hwnd != h) && closeLogs++ < 20 && ev == DESTROY)
+                        App.LogLine($"window fx: {ClassOf(h)} closed with no picture to animate");
                     if (snap != null && snap.Hwnd == h)
                     {
                         bool wasMin = minimizedAt.TryGetValue(h, out var m) && (now - m).TotalMilliseconds < 1500;
@@ -161,7 +163,7 @@ public static class WindowFx
     // ---- windows kept invisible for a moment while their opening animation plays ----
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     static readonly Dictionary<IntPtr, (long ex, DateTime at)> hidden = new();
-    static Timer failsafe;
+    static Timer failsafe; static int openLogs, closeLogs;
 
     /// <summary>A window has just appeared (opened, or came back from the dock): hide it for a blink,
     /// take its picture, and let the picture zoom (or rise out of the black hole) onto it.</summary>
@@ -176,19 +178,28 @@ public static class WindowFx
         SetLayeredWindowAttributes(h, 0, 0, 2 /*LWA_ALPHA*/);
         hidden[h] = (ex, DateTime.Now);
         EnsureFailsafe();
-        var wait = new Timer { Interval = fromDock ? 20 : 70 };
+        var wait = new Timer { Interval = fromDock ? 20 : 60 };
+        int tries = 0;
         wait.Tick += (_, _) =>
         {
-            wait.Stop(); wait.Dispose();
             try
             {
                 var sn = PrintSnap(h);
-                if (sn == null) { Unhide(h, ex); return; }
+                if (sn == null)
+                {
+                    // the app hasn't drawn itself yet: give it a little longer before giving up
+                    if (++tries < 7 && IsWindow(h)) { wait.Interval = 45; return; }
+                    wait.Stop(); wait.Dispose();
+                    if (openLogs++ < 20) App.LogLine($"window fx: no open animation for {ClassOf(h)} (it drew nothing to animate in time)");
+                    Unhide(h, ex); return;
+                }
+                wait.Stop(); wait.Dispose();
+                if (tries > 0 && openLogs++ < 20) App.LogLine($"window fx: {ClassOf(h)} took {tries} retries to draw");
                 Fx fx = fromDock ? new BlackHoleFx(sn, true) : new ZoomFx(sn);
                 fx.Reveal = h; fx.RevealEx = ex;
                 Play(fx);
             }
-            catch (Exception e) { App.LogError(e); Unhide(h, ex); }
+            catch (Exception e) { wait.Stop(); App.LogError(e); Unhide(h, ex); }
         };
         wait.Start();
     }
@@ -216,7 +227,7 @@ public static class WindowFx
             {
                 var now = DateTime.Now;
                 foreach (var kv in new List<KeyValuePair<IntPtr, (long ex, DateTime at)>>(hidden))
-                    if ((now - kv.Value.at).TotalMilliseconds > 1500) Unhide(kv.Key, kv.Value.ex);
+                    if ((now - kv.Value.at).TotalMilliseconds > 1800) Unhide(kv.Key, kv.Value.ex);
                 if (hidden.Count == 0) failsafe.Stop();
             };
         }
@@ -333,13 +344,22 @@ public static class WindowFx
     /// <summary>Takes a picture of the active window (only when it's really on top, so the picture is right).</summary>
     public static void Capture(IntPtr h, bool force)
     {
+        if (h == IntPtr.Zero || (!force && Active > 0) || hidden.ContainsKey(h)) return;
+        var sn = Grab(h);
+        if (sn == null) return;
+        snap?.Dispose();
+        snap = sn;
+    }
+
+    /// <summary>A picture of the window in front, as it is on screen right now. Safe to call from any thread.</summary>
+    internal static Snap Grab(IntPtr h)
+    {
         try
         {
-            if (h == IntPtr.Zero || (!force && Active > 0)) return;
-            if (GetForegroundWindow() != h || IsIconic(h) || !IsWindowVisible(h)) return;
+            if (h == IntPtr.Zero || GetForegroundWindow() != h || IsIconic(h) || !IsWindowVisible(h)) return null;
             var r = Bounds(h);
             r.Intersect(SystemInformation.VirtualScreen);
-            if (r.Width < 40 || r.Height < 40) return;
+            if (r.Width < 40 || r.Height < 40) return null;
             double sc = Math.Min(1, Math.Sqrt(2_400_000.0 / ((double)r.Width * r.Height)));
             int bw = Math.Max(1, (int)(r.Width * sc)), bh = Math.Max(1, (int)(r.Height * sc));
             var bmp = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
@@ -351,10 +371,21 @@ public static class WindowFx
                 g2.PixelOffsetMode = PixelOffsetMode.Half;
                 g2.DrawImage(full, new Rectangle(0, 0, bw, bh));
             }
-            snap?.Dispose();
-            snap = new Snap { Hwnd = h, Bmp = bmp, Rect = r, At = DateTime.Now };
+            return new Snap { Hwnd = h, Bmp = bmp, Rect = r, At = DateTime.Now };
         }
-        catch (Exception ex) { App.LogError(ex); }
+        catch (Exception ex) { App.LogError(ex); return null; }
+    }
+
+    /// <summary>Alt+F4 is about to close the window in front: take its picture now (on the keyboard thread,
+    /// before the app even sees the key), so the close animation has something fresh to break apart.</summary>
+    public static void AboutToClose(Control ui)
+    {
+        if (!started || !Effects) return;
+        var h = GetForegroundWindow();
+        if (!IsApp(h, true)) return;
+        var sn = Grab(h);
+        if (sn == null) return;
+        try { ui.BeginInvoke(new Action(() => { if (!started) { sn.Dispose(); return; } snap?.Dispose(); snap = sn; })); } catch { sn.Dispose(); }
     }
 
     static Timer tidy; static int tidyLogs;

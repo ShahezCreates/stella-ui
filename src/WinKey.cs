@@ -59,6 +59,13 @@ public static class WinKey
     {
         try
         {
+            // Alt+F4: grab the window's picture before it closes, for the close animation
+            if (code >= 0 && w.ToInt32() == 0x104 && Marshal.ReadInt32(l) == 0x73)
+                WindowFx.AboutToClose(ui);
+        }
+        catch { }
+        try
+        {
             if (code >= 0 && App.Settings?.WinKeyOpensDrawer == true)
             {
                 var k = Marshal.PtrToStructure<KBD>(l);
