@@ -357,11 +357,13 @@ public static class WindowFx
         catch (Exception ex) { App.LogError(ex); }
     }
 
-    static Timer tidy;
+    static Timer tidy; static int tidyLogs;
+    [DllImport("user32.dll")] static extern int GetGuiResources(IntPtr process, int flags);
     /// <summary>After a burst of effects, give their big picture buffers back to Windows.</summary>
     internal static void AfterEffect()
     {
-        if (tidy == null) { tidy = new Timer { Interval = 2500 }; tidy.Tick += (_, _) => { tidy.Stop(); if (Active > 0) { tidy.Start(); return; } System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }; }
+        if (tidy == null) { tidy = new Timer { Interval = 2500 }; tidy.Tick += (_, _) => { tidy.Stop(); if (Active > 0) { tidy.Start(); return; } System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            if (tidyLogs++ < 30) { var pr = System.Diagnostics.Process.GetCurrentProcess(); App.LogLine($"window fx: memory {pr.PrivateMemorySize64 / 1048576} MB private, {GC.GetTotalMemory(false) / 1048576} MB managed, {GetGuiResources(pr.Handle, 0)} GDI objects, {pr.Threads.Count} threads"); } }; }
         tidy.Stop(); tidy.Start();
     }
 
@@ -536,7 +538,10 @@ public abstract class Fx : LayeredWindow
             App.LogLine($"window fx: {GetType().Name} {area.Width}x{area.Height} {frames} frames in {secs * 1000:0} ms = {frames / Math.Max(0.001, secs):0} fps, draw {drawMs / frames:0.0} ms, hand-over {pushMs / frames:0.0} ms");
         }
         if (counted) { counted = false; WindowFx.Active--; timeEndPeriod(1); }
-        try { Hide(); Close(); } catch { }
+        try { Hide(); } catch { }
+        try { Close(); } catch { }
+        try { if (!IsDisposed) Dispose(); } catch (Exception ex) { App.LogError(ex); }
+        WindowFx.AfterEffect();
     }
 
     protected PointF L(float x, float y) => new(x - area.Left, y - area.Top);
