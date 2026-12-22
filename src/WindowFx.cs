@@ -176,7 +176,7 @@ public static class WindowFx
         SetLayeredWindowAttributes(h, 0, 0, 2 /*LWA_ALPHA*/);
         hidden[h] = (ex, DateTime.Now);
         EnsureFailsafe();
-        var wait = new Timer { Interval = fromDock ? 30 : 110 };
+        var wait = new Timer { Interval = fromDock ? 20 : 70 };
         wait.Tick += (_, _) =>
         {
             wait.Stop(); wait.Dispose();
@@ -397,10 +397,15 @@ public abstract class Fx : LayeredWindow
     protected byte opacity = 255;
     /// <summary>A real window kept invisible while the effect plays; shown again at the end.</summary>
     public IntPtr Reveal; public long RevealEx;
-    DateTime t0; Timer tm; Bitmap frame; bool counted, done;
+    Bitmap frame; bool counted, done;
     IntPtr memDc, dib, oldObj;
 
     protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x20 /*transparent to clicks*/ | 0x08000000; return cp; } }
+
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    System.Threading.Thread worker; volatile bool stopping; IntPtr hwnd;
+    int frames; double drawMs, pushMs; readonly System.Diagnostics.Stopwatch clock = new();
+    static int fxLogs;
 
     public void Run()
     {
@@ -416,36 +421,57 @@ public abstract class Fx : LayeredWindow
         frame = new Bitmap(area.Width, area.Height, area.Width * 4, PixelFormat.Format32bppPArgb, bits);
         Bounds = area;
         if (!IsHandleCreated) CreateHandle();
+        hwnd = Handle;
         WindowFx.Active++; counted = true;
         timeBeginPeriod(1);
-        t0 = DateTime.Now;
-        Step();
+        clock.Start();
+        if (!Render(0)) { ShowReal(); Finish(); return; }
         Show();
-        SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        tm = new Timer { Interval = 8 };
-        tm.Tick += (_, _) => Step();
-        tm.Start();
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        clock.Restart();
+        // frames are drawn on their own thread and handed over in step with the screen's refresh,
+        // so a busy moment elsewhere in Stella can't make the animation stutter
+        worker = new System.Threading.Thread(Loop) { IsBackground = true, Priority = System.Threading.ThreadPriority.AboveNormal, Name = "Stella fx" };
+        worker.Start();
     }
 
-    void Step()
+    void Loop()
     {
-        if (done) return;
-        double k = (DateTime.Now - t0).TotalMilliseconds / dur;
-        if (k >= 1) { ShowReal(); Finish(); return; }
+        bool ok = true;
+        while (!stopping)
+        {
+            double k = clock.Elapsed.TotalMilliseconds / dur;
+            if (k >= 1) break;
+            if (!Render(k)) { ok = false; break; }
+            if (DwmFlush() != 0) System.Threading.Thread.Sleep(8);   // wait for the next screen refresh
+        }
+        if (stopping) return;
+        try { BeginInvoke(new Action(() => { ShowReal(); Finish(); })); } catch { }
+    }
+
+    bool Render(double k)
+    {
         try
         {
+            long t0 = clock.ElapsedTicks;
             using (var g = Graphics.FromImage(frame))
             {
+                g.CompositingMode = CompositingMode.SourceCopy;
                 g.Clear(Color.Transparent);
+                g.CompositingMode = CompositingMode.SourceOver;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
                 g.InterpolationMode = InterpolationMode.Bilinear;
                 g.CompositingQuality = CompositingQuality.HighSpeed;
                 Draw(g, Math.Clamp(k, 0, 1));
             }
+            long t1 = clock.ElapsedTicks;
             Push();
+            long t2 = clock.ElapsedTicks;
+            if (k > 0) { frames++; drawMs += (t1 - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; pushMs += (t2 - t1) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
+            return true;
         }
-        catch (Exception ex) { App.LogError(ex); ShowReal(); Finish(); }
+        catch (Exception ex) { App.LogError(ex); return false; }
     }
 
     void Push()
@@ -455,9 +481,15 @@ public abstract class Fx : LayeredWindow
         {
             var size = new SIZE(area.Width, area.Height); var src = new POINT(0, 0); var dst = new POINT(area.Left, area.Top);
             var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = 1 };
-            UpdateLayeredWindow(Handle, screen, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+            UpdateLayeredWindow(hwnd, screen, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
         }
         finally { ReleaseDC(IntPtr.Zero, screen); }
+    }
+
+    void StopWorker()
+    {
+        stopping = true;
+        try { if (worker != null && worker.IsAlive && worker != System.Threading.Thread.CurrentThread) worker.Join(300); } catch { }
     }
 
     /// <summary>Makes the real window visible again (if this effect was standing in for it).</summary>
@@ -472,7 +504,12 @@ public abstract class Fx : LayeredWindow
     {
         if (done) return;
         done = true;
-        tm?.Stop();
+        StopWorker();
+        if (frames > 0 && fxLogs++ < 40)
+        {
+            double secs = clock.Elapsed.TotalSeconds;
+            App.LogLine($"window fx: {GetType().Name} {area.Width}x{area.Height} {frames} frames in {secs * 1000:0} ms = {frames / Math.Max(0.001, secs):0} fps, draw {drawMs / frames:0.0} ms, hand-over {pushMs / frames:0.0} ms");
+        }
         if (counted) { counted = false; WindowFx.Active--; timeEndPeriod(1); }
         try { Hide(); Close(); } catch { }
     }
@@ -499,7 +536,7 @@ public abstract class Fx : LayeredWindow
         if (alpha <= 0.01) return;
         using var path = Round(r, rad);
         var gr = RectangleF.Inflate(r, 2, 2);
-        for (int i = 4; i >= 1; i--)
+        for (int i = 3; i >= 1; i--)
         {
             using var lb = new LinearGradientBrush(gr, Color.Black, Color.Black, (float)(turn * 360));
             lb.InterpolationColors = new ColorBlend { Positions = new[] { 0f, 0.33f, 0.66f, 1f }, Colors = new[] { WindowFx.GemAt(0, (int)(26 * alpha)), WindowFx.GemAt(0.33, (int)(26 * alpha)), WindowFx.GemAt(0.66, (int)(26 * alpha)), WindowFx.GemAt(0.99, (int)(26 * alpha)) } };
@@ -518,8 +555,9 @@ public abstract class Fx : LayeredWindow
     {
         if (disposing)
         {
+            StopWorker();
             ShowReal();
-            tm?.Dispose(); frame?.Dispose();
+            frame?.Dispose();
             if (counted) { counted = false; WindowFx.Active--; timeEndPeriod(1); }
             if (memDc != IntPtr.Zero) { if (oldObj != IntPtr.Zero) SelectObject(memDc, oldObj); DeleteDC(memDc); memDc = IntPtr.Zero; }
             if (dib != IntPtr.Zero) { DeleteObject(dib); dib = IntPtr.Zero; }
@@ -536,7 +574,7 @@ public class DisperseFx : Fx
 
     public DisperseFx(Snap snap)
     {
-        sn = snap; dur = 1150;
+        sn = snap; dur = 820;
         var r = sn.Rect;
         s = DpiScaleAt(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2));
         var mon = Screen.FromRectangle(r).Bounds;
@@ -629,7 +667,7 @@ public class BlackHoleFx : Fx
 
     public BlackHoleFx(Snap snap, bool reverse = false)
     {
-        sn = snap; back = reverse; dur = reverse ? 560 : 640;
+        sn = snap; back = reverse; dur = reverse ? 400 : 470;
         var r = sn.Rect;
         var mon = Screen.FromRectangle(r).Bounds;
         s = DpiScaleAt(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2));
@@ -731,7 +769,7 @@ public class ZoomFx : Fx
     readonly Snap sn;
     public ZoomFx(Snap snap)
     {
-        sn = snap; dur = 300;
+        sn = snap; dur = 250;
         var r = sn.Rect;
         s = DpiScaleAt(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2));
         area = Rectangle.Intersect(Rectangle.Inflate(r, (int)(30 * s), (int)(30 * s)), Screen.FromRectangle(r).Bounds);
@@ -768,7 +806,7 @@ public class MorphFx : Fx
     readonly Rectangle a, b;
     public MorphFx(Rectangle from, Rectangle to)
     {
-        a = from; b = to; dur = 420;
+        a = from; b = to; dur = 330;
         s = DpiScaleAt(new Point(b.Left + b.Width / 2, b.Top + b.Height / 2));
         area = Rectangle.Intersect(Rectangle.Inflate(Rectangle.Union(a, b), (int)(40 * s), (int)(40 * s)), Screen.FromRectangle(b).Bounds);
     }
@@ -791,7 +829,7 @@ public class SwitchFx : Fx
     readonly Rectangle r;
     public SwitchFx(Rectangle rect)
     {
-        r = rect; dur = 720;
+        r = rect; dur = 520;
         s = DpiScaleAt(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2));
         area = Rectangle.Intersect(Rectangle.Inflate(r, (int)(36 * s), (int)(36 * s)), Screen.FromRectangle(r).Bounds);
     }
@@ -812,7 +850,7 @@ public class SwitchFx : Fx
         double fade = k > 0.7 ? 1 - (k - 0.7) / 0.3 : Math.Min(1, k / 0.08);
         GlowFrame(g, q, 9 * s, 0.55 * Math.Sin(Math.PI * k), k * 0.8, 1.6f);
         double e = EaseOut(k);
-        const int seg = 26; const double tail = 0.16;
+        const int seg = 16; const double tail = 0.16;
         for (int c = 0; c < 2; c++)
         {
             double head = (c == 0 ? 0.0 : 0.5) + e * 0.55;
