@@ -47,3 +47,9 @@ jobs:
         with:
           name: screens
           path: screens
+      - name: Print a contact sheet
+        if: always()
+        run: |
+          sudo apt-get install -y -qq imagemagick > /dev/null
+          montage $(ls screens/*.png | sort -V) -resize 380x -tile 5x -geometry +4+4 -quality 72 sheet.jpg
+          echo SHEET; base64 -w 4000 sheet.jpg; echo END
