@@ -14,6 +14,8 @@ shot() { sleep "${2:-2}"; adb exec-out screencap -p > "screens/$1.png"; echo "sh
 size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${size%x*}; H=${size#*x}
 swipe() { adb shell input swipe $((W * $1 / 100)) $((H * $2 / 100)) $((W * $3 / 100)) $((H * $4 / 100)) "$5"; }
 
+# a phone that has just booted is still catching up, and changing the home app then can time out
+timeout 240 adb shell am wait-for-broadcast-idle > /dev/null
 adb install test.apk
 adb logcat -c
 adb shell cmd role add-role-holder android.app.role.HOME $APP
