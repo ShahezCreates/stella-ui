@@ -45,8 +45,17 @@ class CenterView(context: Context) : Sheet(context, -1) {
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); runCatching { camera.registerTorchCallback(torchWatch, main) } }
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); runCatching { camera.unregisterTorchCallback(torchWatch) } }
-    override fun busy() = scroll.canScrollVertically(1)
-    override fun open() { refresh(); super.open() }
+    override fun busy(x: Float, y: Float) = scroll.canScrollVertically(1)
+    override fun prepare() = refresh()
+
+    /** The rows pop in one after another while the card comes down. */
+    override fun reveal(k: Float) {
+        super.reveal(k)
+        for (i in 0 until card.childCount) {
+            val t = stagger(k, i / card.childCount.toFloat(), 0.9f)
+            card.getChildAt(i).apply { alpha = t; scaleX = 0.8f + 0.2f * spring(t); scaleY = scaleX }
+        }
+    }
 
     private fun go(action: String, data: Uri? = null) {
         val i = Intent(action, data).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

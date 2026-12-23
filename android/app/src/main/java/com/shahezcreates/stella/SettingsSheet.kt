@@ -1,8 +1,6 @@
 package com.shahezcreates.stella
 
 import android.app.AlertDialog
-import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,14 +14,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
-/** Wallpapers, colours and the switches. Hold an empty part of the home screen to open it. */
-class SettingsSheet(context: Context) : Sheet(context, 1) {
+/** Drawer styles, colours and the switches. Hold an empty part of the home screen to open it. */
+class SettingsSheet(context: Context, private val drawer: DrawerView) : Sheet(context, 1) {
     var onLook: (() -> Unit)? = null
     var onHome: (() -> Unit)? = null
     private val prefs = Prefs(context)
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
     private val card = GlassCard(context)
-    private val previews = HashMap<Scene.Kind, Bitmap>()
+    private var stripX = 0
+    private val pictures = HashMap<DrawerStyle, Bitmap>()
 
     init {
         scroll.addView(card)
@@ -32,15 +31,15 @@ class SettingsSheet(context: Context) : Sheet(context, 1) {
     }
 
     fun insets(top: Int, bottom: Int) = setPadding(px(12), top + px(8), px(12), bottom + px(8))
-    override fun busy() = scroll.canScrollVertically(-1)
-    override fun open() { refresh(); super.open() }
+    override fun busy(x: Float, y: Float) = scroll.canScrollVertically(-1)
+    override fun prepare() { pictures.clear(); refresh() }
 
     fun refresh() {
         card.removeAllViews()
-        heading("Wallpaper")
+        heading("App drawer")
         val strip = row(context).apply { setPadding(px(12), 0, px(12), 0) }
-        for (k in Scene.Kind.entries) strip.addView(scene(k))
-        sideways(strip)
+        for (k in DrawerStyle.entries) strip.addView(style(k))
+        sideways(strip, true)
 
         heading("Colours")
         val colours = row(context).apply { setPadding(px(12), 0, px(12), 0) }
@@ -48,7 +47,7 @@ class SettingsSheet(context: Context) : Sheet(context, 1) {
         sideways(colours)
 
         heading("Stella")
-        line("Moving wallpaper", if (prefs.motion) "On" else "Off, saves battery") { prefs.motion = !prefs.motion; onLook?.invoke(); refresh() }
+        line("Extra motion", if (prefs.motion) "On" else "Off, saves a little battery") { prefs.motion = !prefs.motion; refresh() }
         line("City", prefs.city.ifEmpty { "Found from your internet address" }) { askCity() }
         line("Temperature", if (prefs.fahrenheit) "Fahrenheit" else "Celsius") {
             prefs.fahrenheit = !prefs.fahrenheit
@@ -56,36 +55,40 @@ class SettingsSheet(context: Context) : Sheet(context, 1) {
             refresh()
         }
         line("Music in the notch", if (Media.allowed(context)) "Connected" else "Tap to connect") { askMusic(context) }
-        line("Use on the lock screen", "Sets the scene as your phone's live wallpaper") { setLiveWallpaper() }
         line("Home screen app", if (isHome(context)) "Stella UI is your home screen" else "Tap to make Stella UI your home screen") { onHome?.invoke() }
     }
 
     private fun heading(s: String) = card.addView(label(context, s, 13f, medium, Look.text(170)).apply { setPadding(px(20), px(8), px(20), px(10)) })
 
-    private fun sideways(v: View) = card.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(v) },
+    private fun sideways(v: View, keep: Boolean = false) = card.addView(
+        HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(v)
+            if (keep) {   // stay where the user had scrolled to when a choice redraws the sheet
+                val x = stripX
+                post { scrollTo(x, 0); setOnScrollChangeListener { _, now, _, _, _ -> stripX = now } }
+            }
+        },
         LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
 
-    private fun scene(k: Scene.Kind): View {
-        val chosen = prefs.scene == k.key
-        val picture = previews.getOrPut(k) {
-            Scene().run { prepare(360, 640, k, Weather.current); still(2) }
-        }
+    private fun style(k: DrawerStyle): View {
+        val chosen = prefs.drawer == k
         return column(context).apply {
             setPadding(px(6), 0, px(6), 0)
             contentDescription = k.label + if (chosen) ", chosen" else ""
             addView(ImageView(context).apply {
-                setImageBitmap(picture)
-                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(pictures.getOrPut(k) { drawer.picture(k, px(96), px(140)) })
+                background = Wash(dp(18f)) { if (prefs.drawer == k) Look.alpha(Look.accent, 90) else Look.ink(22) }
                 clipToOutline = true
                 outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(16f))
+                    override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(18f))
                 }
-            }, LinearLayout.LayoutParams(px(84), px(124)))
+            }, LinearLayout.LayoutParams(px(96), px(140)))
             addView(label(context, k.label, 12f, if (chosen) medium else android.graphics.Typeface.DEFAULT, if (chosen) Look.accent else Look.text).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, px(7), 0, 0)
-            }, LinearLayout.LayoutParams(px(84), -2))
-            setOnClickListener { prefs.scene = k.key; Weather.refresh(context); onLook?.invoke(); refresh() }
+            }, LinearLayout.LayoutParams(px(96), -2))
+            setOnClickListener { prefs.drawer = k; drawer.restyle(); refresh() }
         }
     }
 
@@ -93,7 +96,7 @@ class SettingsSheet(context: Context) : Sheet(context, 1) {
         gravity = Gravity.CENTER
         setPadding(px(18), 0, px(18), 0)
         background = Wash(dp(20f)) { if (prefs.theme == p.name) Look.accent else Look.ink(22) }
-        setOnClickListener { prefs.theme = p.name; onLook?.invoke(); refresh() }
+        setOnClickListener { prefs.theme = p.name; pictures.clear(); onLook?.invoke(); refresh() }
         layoutParams = LinearLayout.LayoutParams(-2, px(40)).apply { setMargins(px(4), 0, px(4), 0) }
     }
 
@@ -117,12 +120,6 @@ class SettingsSheet(context: Context) : Sheet(context, 1) {
                 refresh()
             }
             .setNegativeButton("Cancel", null).show()
-    }
-
-    private fun setLiveWallpaper() {
-        val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-            .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(context, StellaWallpaper::class.java))
-        runCatching { context.startActivity(i) }.onFailure { runCatching { context.startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) } }
     }
 }
 

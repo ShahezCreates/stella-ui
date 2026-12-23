@@ -1,21 +1,21 @@
 package com.shahezcreates.stella
 
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import android.view.View
 import kotlin.math.abs
-import kotlin.math.max
 
-/** Colours and the frosted glass. As on Windows, the glass is a small softened copy of the wallpaper,
- *  so no live blur runs behind the panels. */
+/** Colours and the glass panels. In "Auto" the colours come from the phone's own wallpaper. */
 object Look {
     class Preset(val name: String, val accent: Int?, val panel: Int?)
 
@@ -31,13 +31,9 @@ object Look {
     var light = false; private set
     var accent = 0xFF8B6CFF.toInt(); private set
     var panel = 0xFF10121A.toInt(); private set
-    private var backdrop: Bitmap? = null
-    private var shader: BitmapShader? = null
-    private var screenW = 1f
-    private var screenH = 1f
-    private val matrix = Matrix()
-    private val at = IntArray(2)
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /** True over a bright wallpaper, where text straight on it has to be dark. */
+    var brightBehind = false; private set
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     val text get() = if (light) 0xFF1B1D26.toInt() else 0xFFF4F6FB.toInt()
@@ -57,21 +53,22 @@ object Look {
 
     fun hue(c: Int) = FloatArray(3).also { Color.colorToHSV(c, it) }[0]
 
-    /** Takes a small picture of the wallpaper and works out the glass and the colours from it. */
-    fun refresh(context: Context, small: Bitmap, w: Int, h: Int) {
-        screenW = w.toFloat()
-        screenH = h.toFloat()
-        val tiny = Bitmap.createScaledBitmap(small, max(8, small.width / 5), max(8, small.height / 5), true)
-        val soft = smooth(Bitmap.createScaledBitmap(tiny, max(8, tiny.width / 2), max(8, tiny.height / 2), true), max(8, w / 6), max(8, h / 6))
-        backdrop = soft
-        shader = BitmapShader(soft, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        val (found, average) = colours(tiny)
+    /** Works out the colours again from the wallpaper, the chosen preset and light or dark mode. */
+    fun refresh(context: Context) {
+        // Android hands out the wallpaper's main colours freely; the picture itself would need a permission
+        val seen = runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM) }.getOrNull()
+        val main = seen?.primaryColor?.toArgb() ?: 0xFF2A3350.toInt()
+        val lively = listOfNotNull(seen?.primaryColor, seen?.secondaryColor, seen?.tertiaryColor).map { it.toArgb() }
+            .maxByOrNull { saturation(it) }?.takeIf { saturation(it) > 0.18f } ?: 0xFF8B6CFF.toInt()
+        brightBehind = if (Build.VERSION.SDK_INT >= 31 && seen != null) seen.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0 else false
         val preset = presets.firstOrNull { it.name == Prefs(context).theme } ?: presets[0]
         val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         light = if (preset.panel != null) preset.name == "Light" else !night
-        panel = preset.panel ?: if (light) mix(0xFFF6F7FB.toInt(), average, 0.10f) else mix(0xFF10121A.toInt(), average, 0.22f)
-        accent = preset.accent ?: hsl(hue(found), 0.62f, if (light) 0.48f else 0.66f)
+        panel = preset.panel ?: if (light) mix(0xFFF6F7FB.toInt(), main, 0.08f) else mix(0xFF10121A.toInt(), main, 0.16f)
+        accent = preset.accent ?: hsl(hue(lively), 0.62f, if (light) 0.48f else 0.66f)
     }
+
+    private fun saturation(c: Int) = FloatArray(3).also { Color.colorToHSV(c, it) }[1]
 
     /** Enlarges a small picture in steps, which rounds off the squares a single stretch would leave. */
     fun smooth(b: Bitmap, w: Int, h: Int): Bitmap {
@@ -111,22 +108,14 @@ object Look {
         return Color.HSVToColor(floatArrayOf(h, if (v == 0f) 0f else 2 * (1 - l / v), v))
     }
 
-    /** Draws a pane of glass inside [view], showing the softened wallpaper that sits behind it. */
-    fun glass(canvas: Canvas, view: View, r: RectF, radius: Float, tint: Int = if (light) 170 else 150) {
-        val s = shader
-        val b = backdrop
-        if (s != null && b != null) {
-            view.getLocationInWindow(at)
-            matrix.setScale(screenW / b.width, screenH / b.height)
-            matrix.postTranslate(-at[0].toFloat(), -at[1].toFloat())
-            s.setLocalMatrix(matrix)
-            fill.shader = s
-            fill.color = Color.BLACK
-            canvas.drawRoundRect(r, radius, radius, fill)
-            fill.shader = null
-        }
-        fill.color = alpha(panel, if (b == null) 240 else tint)
+    /** Draws a pane of tinted glass: see-through, a little lighter at the top, with a fine rim. */
+    fun glass(canvas: Canvas, view: View, r: RectF, radius: Float, tint: Int = if (light) 190 else 165) {
+        fill.color = alpha(panel, tint)
         canvas.drawRoundRect(r, radius, radius, fill)
+        fill.color = Color.BLACK
+        fill.shader = LinearGradient(0f, r.top, 0f, r.bottom, if (light) 0x40FFFFFF else 0x1CFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(r, radius, radius, fill)
+        fill.shader = null
         line.strokeWidth = view.dp(1f)
         line.color = if (light) Color.argb(150, 255, 255, 255) else Color.argb(38, 255, 255, 255)
         canvas.drawRoundRect(r, radius, radius, line)

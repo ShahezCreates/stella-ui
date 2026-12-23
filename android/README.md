@@ -8,9 +8,22 @@ A home screen app that brings Stella UI to phones running Android 9 or newer. No
 | Stella Center (quick controls, volume, brightness) | Swipe down, or hold the notch |
 | Player or full weather | Tap the notch |
 | Music mode with lyrics and edge glow | Tap the notch while a song plays, then the note button |
-| Wallpapers, colours and settings | Hold an empty part of the screen |
+| Drawer style, colours and settings | Hold an empty part of the screen |
 | Dock | Hold any app to add, move or remove it |
-| Melt the ice | Rub the screen on the Frozen glass wallpaper; it freezes over again |
+
+Your own wallpaper shows behind everything, and Stella takes its colours from it.
+
+## App drawer styles
+
+The button at the end of the search bar moves on to the next style. All of them are in the settings too.
+
+| Style | What it does |
+| --- | --- |
+| Honeycomb | Apps burst out from the middle. Drag in any direction; they grow as they near the middle |
+| Globe | Apps on a globe that turns by itself. Spin it with a finger |
+| Wave list | Apps in a curved list. Slide along the letters on the right edge and they swell out |
+| Cube | Pages on the sides of a cube. Swipe sideways to turn it |
+| Grid | The familiar grid, with rows that spring up |
 
 ## What it can't do
 

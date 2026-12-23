@@ -39,6 +39,16 @@ class DockView(context: Context) : LinearLayout(context) {
         v.animate().scaleX(0.86f).scaleY(0.86f).setDuration(70).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(160).start() }.start()
     }
 
+    /** Rises from below [k] of the way, the icons one after another. */
+    fun arrive(k: Float) {
+        alpha = (k * 1.6f).coerceIn(0f, 1f)
+        translationY = (1 - k) * dp(110f)
+        for (i in 0 until childCount) {
+            val t = stagger(k, i / childCount.toFloat(), 0.7f)
+            getChildAt(i).apply { translationY = (1 - spring(t)) * dp(46f); scaleX = 0.5f + 0.5f * spring(t); scaleY = scaleX }
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         r.set(0f, 0f, width.toFloat(), height.toFloat())
         Look.glass(canvas, this, r, dp(30f))

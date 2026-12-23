@@ -31,7 +31,7 @@ object Net {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 12_000
         c.readTimeout = 12_000
-        c.setRequestProperty("User-Agent", "StellaUI-Android/0.1 (https://github.com/ShahezCreates/stella-ui)")
+        c.setRequestProperty("User-Agent", "StellaUI-Android/0.2 (https://github.com/ShahezCreates/stella-ui)")
         return try {
             if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
         } finally {
@@ -44,9 +44,10 @@ object Net {
 class Prefs(context: Context) {
     val store: SharedPreferences = context.applicationContext.getSharedPreferences("stella", Context.MODE_PRIVATE)
 
-    var scene: String
-        get() = store.getString("scene", "ice")!!
-        set(v) = store.edit().putString("scene", v).apply()
+    /** How the app drawer lays out the apps; see [DrawerStyle]. */
+    var drawer: DrawerStyle
+        get() = DrawerStyle.of(store.getString("drawer", "")!!)
+        set(v) = store.edit().putString("drawer", v.key).apply()
     var theme: String
         get() = store.getString("theme", "Auto")!!
         set(v) = store.edit().putString("theme", v).apply()

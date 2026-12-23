@@ -92,7 +92,7 @@ class NotchView(context: Context) : View(context) {
         val w = closedW + (width - dp(28f) - closedW) * k
         val hgt = dp(CLOSED_H) + dp(OPEN_H - CLOSED_H) * k
         shape.set((width - w) / 2, dp(5f), (width + w) / 2, dp(5f) + hgt)
-        Look.glass(canvas, this, shape, dp(17f + 13f * k), if (Look.light) 205 else 195)
+        Look.glass(canvas, this, shape, dp(17f + 13f * k), if (Look.light) 225 else 205)
 
         val cy = shape.top + dp(CLOSED_H / 2)
         right(canvas, shape.right - dp(16f), cy)

@@ -23,8 +23,11 @@ adb shell input keyevent HOME
 shot 1-welcome 8
 adb shell input tap $((W / 2)) $((H * 86 / 100))   # "Start using Stella"
 shot 2-home 3
-swipe 20 45 80 55 1500; shot 3-melted 0
-swipe 50 75 50 30 150; shot 4-drawer
+swipe 50 75 50 30 150; shot 3-honeycomb
+for style in globe wave cube grid; do   # the button at the end of the search bar moves on to the next style
+  adb shell input tap $((W * 90 / 100)) $((H * 10 / 100)); shot "4-$style"
+done
+swipe 50 80 50 40 150; shot 4-scrolled
 adb shell input tap $((W / 2)) $((H * 10 / 100)); sleep 2; adb shell input text "ma"; shot 5-search
 adb shell input keyevent HOME; sleep 1
 swipe 50 35 50 80 150; shot 6-center

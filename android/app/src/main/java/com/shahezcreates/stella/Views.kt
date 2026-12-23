@@ -7,13 +7,14 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -66,113 +67,129 @@ class GlyphView(context: Context, glyph: Glyph, private var tint: () -> Int = { 
     }
 }
 
-/** The living background. Draws about 30 frames a second, and only while it can be seen and something moves. */
-class SceneView(context: Context) : View(context) {
-    val scene = Scene()
-    var onScene: (() -> Unit)? = null
-    var running = false
-        set(v) { field = v; if (v) invalidate() }
-    private val prefs = Prefs(context)
-    private val start = SystemClock.elapsedRealtime()
-    private val frame = Runnable { invalidate() }
-
-    /** Rebuilds the picture and the glass if the size, scene or weather changed; [force] also redoes the colours. */
-    fun refresh(force: Boolean = false) {
-        if (width == 0) return
-        val rebuilt = scene.prepare(width, height, Scene.Kind.of(prefs.scene), Weather.current)
-        if (rebuilt || force) {
-            Look.refresh(context, scene.still(4), width, height)
-            onScene?.invoke()
-        }
-        invalidate()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { post { refresh() } }
-
-    override fun onDraw(canvas: Canvas) {
-        scene.draw(canvas, (SystemClock.elapsedRealtime() - start) / 1000.0)
-        removeCallbacks(frame)
-        if (running && prefs.motion && scene.moving) postDelayed(frame, 30)
-    }
-
-    fun melt(x: Float, y: Float) {
-        if (!prefs.motion) return
-        scene.touch(x, y)
-        if (scene.moving) invalidate()
-    }
-}
-
-/** A layer that slides over the home screen and can be flicked away: [edge] is the side it comes from (1 bottom, -1 top). */
+/** A layer that slides over the home screen. It follows the finger both ways: [edge] is the side it comes from (1 bottom, -1 top). */
 open class Sheet(context: Context, private val edge: Int) : FrameLayout(context) {
     var onState: ((Boolean) -> Unit)? = null
+    var onProgress: ((Float) -> Unit)? = null
     var isOpen = false; private set
-    protected var shown = 0f; private set
+    var shown = 0f; private set
+    protected open val openTime = 420L
     private var anim: ValueAnimator? = null
     private var downX = 0f
     private var downY = 0f
+    private var from = 1f
+    private var pulling = false
+    private var speed: VelocityTracker? = null
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
     init { visibility = GONE; isClickable = true }
 
-    open fun open() {
-        if (isOpen) return
-        isOpen = true
-        visibility = VISIBLE
-        onState?.invoke(true)
-        run(1f)
-    }
+    /** Called when the sheet is about to come into view. */
+    protected open fun prepare() = Unit
 
-    open fun close() {
-        if (!isOpen) return
-        isOpen = false
-        onState?.invoke(false)
-        run(0f)
-    }
+    fun open() = settle(true)
+    fun close() { if (isOpen) settle(false) }
 
-    private fun run(to: Float) {
+    /** Holds the sheet part of the way, under a finger. */
+    fun drag(k: Float) {
         anim?.cancel()
+        begin()
+        place(k.coerceIn(0f, 1f))
+    }
+
+    private fun begin() {
+        if (visibility == VISIBLE) return
+        prepare()
+        visibility = VISIBLE
+    }
+
+    /** Lets go: carries on to fully open or fully closed. */
+    fun settle(open: Boolean) {
+        if (open) begin()
+        val turned = open != isOpen
+        isOpen = open
+        if (turned) onState?.invoke(open)
+        anim?.cancel()
+        val to = if (open) 1f else 0f
         anim = ValueAnimator.ofFloat(shown, to).apply {
-            duration = 240
-            interpolator = DecelerateInterpolator(1.8f)
+            duration = ((if (open) openTime else 260L) * (0.35f + 0.65f * abs(to - shown))).toLong()
+            interpolator = if (open) OPENING else CLOSING
             addUpdateListener { place(it.animatedValue as Float) }
             start()
         }
     }
 
-    /** Jumps straight to open or closed. */
     internal fun place(k: Float) {
         shown = k
-        alpha = k
-        if (childCount > 0) getChildAt(0).translationY = edge * (1 - k) * dp(70f)
-        if (k == 0f && !isOpen) visibility = GONE
-        invalidate()
-        if (childCount > 0) getChildAt(0).invalidate()
+        reveal(k)
+        onProgress?.invoke(k)
+        if (k <= 0f && !isOpen) visibility = GONE
     }
 
-    /** Whether the content still has something to scroll to in the closing direction. */
-    protected open fun busy(): Boolean = false
+    /** Shows the sheet [k] of the way open. */
+    protected open fun reveal(k: Float) {
+        val v = getChildAt(0) ?: return
+        val soft = OVERSHOOT.getInterpolation(k)
+        v.translationY = edge * (1 - soft) * (v.height * 0.6f + dp(40f))
+        v.scaleX = 0.92f + 0.08f * soft
+        v.scaleY = v.scaleX
+        v.alpha = (k * 1.8f).coerceAtMost(1f)
+    }
+
+    /** Whether the content under the finger still has something of its own to do with a pull in the closing direction. */
+    protected open fun busy(x: Float, y: Float): Boolean = false
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; pulling = false }
             MotionEvent.ACTION_MOVE -> {
                 val dy = (e.y - downY) * edge
-                return dy > slop * 1.5f && dy > abs(e.x - downX) * 1.4f && !busy()
+                return dy > slop * 1.2f && dy > abs(e.x - downX) * 1.4f && !busy(downX, downY)
             }
         }
         return false
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        val dy = (e.y - downY) * edge
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
-            MotionEvent.ACTION_UP -> {
-                val moved = (e.y - downY) * edge
-                if (moved > px(30) || (abs(e.y - downY) < slop && abs(e.x - downX) < slop)) close()
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; pulling = false }
+            MotionEvent.ACTION_MOVE -> {
+                if (!pulling && dy > slop) {
+                    pulling = true
+                    from = shown
+                    speed = VelocityTracker.obtain()
+                }
+                speed?.addMovement(e)
+                if (pulling) drag(from - (dy - slop) / (height * 0.55f))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (pulling) {
+                    val v = speed?.run { computeCurrentVelocity(1000); yVelocity * edge } ?: 0f
+                    settle(if (abs(v) > dp(300f)) v < 0 else shown > 0.6f)
+                } else if (e.actionMasked == MotionEvent.ACTION_UP && abs(dy) < slop && abs(e.x - downX) < slop) close()
+                speed?.recycle()
+                speed = null
+                pulling = false
             }
         }
         return true
     }
+
+    protected companion object {
+        val OPENING = PathInterpolator(0.2f, 0.7f, 0.2f, 1f)
+        val CLOSING = PathInterpolator(0.4f, 0f, 0.8f, 0.6f)
+        val OVERSHOOT = OvershootInterpolator(1.1f)
+    }
+}
+
+/** Where item [order] (0 to 1) is in a staggered animation that is [k] of the way: the first start early, the last finish late. */
+fun stagger(k: Float, order: Float, spread: Float = 0.8f) = (k * (1 + spread) - spread * order).coerceIn(0f, 1f)
+
+/** Ease out with a small overshoot. */
+fun spring(t: Float): Float {
+    val u = t - 1
+    return 1 + 2.4f * u * u * u + 1.4f * u * u
 }
 
 /** A column on a pane of glass. */
@@ -181,6 +198,6 @@ class GlassCard(context: Context, private val radius: Float = 28f) : LinearLayou
     init { orientation = VERTICAL; setWillNotDraw(false); isClickable = true }
     override fun onDraw(canvas: Canvas) {
         r.set(0f, 0f, width.toFloat(), height.toFloat())
-        Look.glass(canvas, this, r, dp(radius), if (Look.light) 205 else 190)
+        Look.glass(canvas, this, r, dp(radius), if (Look.light) 225 else 215)
     }
 }

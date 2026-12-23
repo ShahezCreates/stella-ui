@@ -10,7 +10,7 @@ import kotlin.math.sin
 
 /** Small line icons, drawn rather than shipped as pictures so they take any size and colour. */
 enum class Glyph {
-    WIFI, BLUETOOTH, TORCH, ROTATE, DND, DARK, PLANE, GEAR, SEARCH, PLAY, PAUSE, NEXT, PREVIOUS, MUSIC, VOLUME, BRIGHTNESS,
+    WIFI, BLUETOOTH, TORCH, ROTATE, DND, DARK, PLANE, GEAR, SEARCH, PLAY, PAUSE, NEXT, PREVIOUS, MUSIC, VOLUME, BRIGHTNESS, STYLE,
     SUN, MOON, PARTLY, CLOUD, RAIN, SNOW, THUNDER, FOG;
 
     fun draw(c: Canvas, r: RectF, colour: Int) {
@@ -49,6 +49,10 @@ enum class Glyph {
                 c.drawCircle(12f, 12f, 3f, line)
                 c.drawCircle(12f, 12f, 6.6f, line)
                 rays(c, 12f, 12f, 6.8f, 9.4f, 8)
+            }
+            STYLE -> for (x in 0..1) for (y in 0..1) {
+                val round = if (x == y) 3.8f else 1.4f
+                c.drawRoundRect(3.5f + x * 9.4f, 3.5f + y * 9.4f, 11.1f + x * 9.4f, 11.1f + y * 9.4f, round, round, line)
             }
             SEARCH -> { c.drawCircle(10.5f, 10.5f, 6.5f, line); c.drawLine(15.3f, 15.3f, 20.5f, 20.5f, line) }
             PLAY -> shape(c, solid, 7f, 4f, 20f, 12f, 7f, 20f)

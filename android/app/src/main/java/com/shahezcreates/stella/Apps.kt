@@ -1,10 +1,14 @@
 package com.shahezcreates.stella
 
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
@@ -16,6 +20,21 @@ import java.text.Collator
 class AppEntry(val label: String, val component: ComponentName, val user: UserHandle, val icon: Drawable) {
     /** The main profile's apps go by component alone; work-profile copies are kept apart. */
     val id = component.flattenToShortString() + if (user == Process.myUserHandle()) "" else "#" + user.hashCode()
+
+    /** The icon as a plain picture, which the drawer can move and scale cheaply. */
+    val picture: Bitmap by lazy {
+        Bitmap.createBitmap(PICTURE, PICTURE, Bitmap.Config.ARGB_8888).also {
+            val old = icon.copyBounds()
+            icon.setBounds(0, 0, PICTURE, PICTURE)
+            icon.draw(Canvas(it))
+            icon.bounds = old
+            it.prepareToDraw()
+        }
+    }
+
+    private companion object {
+        const val PICTURE = 176
+    }
 }
 
 /** The installed apps, kept up to date as apps come and go. */
@@ -48,6 +67,7 @@ object Apps {
                 .filter { (a, _) -> a.componentName.packageName != context.packageName }
                 .map { (a, user) -> entry(a, user, density) }
                 .sortedWith { a, b -> order.compare(a.label, b.label) }
+                .onEach { it.picture }
         }) { list -> if (list != null) set(list) }
     }
 
@@ -74,11 +94,12 @@ object Apps {
         }.sortedBy { it.first }.map { it.second }
     }
 
-    fun open(from: View, a: AppEntry) {
+    /** Opens an app, growing it out of [icon]: the place of its icon inside [from]. */
+    fun open(from: View, a: AppEntry, icon: Rect = Rect(0, 0, from.width, from.height)) {
         val at = IntArray(2)
         from.getLocationOnScreen(at)
-        val bounds = android.graphics.Rect(at[0], at[1], at[0] + from.width, at[1] + from.height)
-        val grow = android.app.ActivityOptions.makeClipRevealAnimation(from, 0, 0, from.width, from.height).toBundle()
+        val bounds = Rect(icon).apply { offset(at[0], at[1]) }
+        val grow = ActivityOptions.makeClipRevealAnimation(from, icon.left, icon.top, icon.width(), icon.height()).toBundle()
         runCatching { from.context.getSystemService(LauncherApps::class.java).startMainActivity(a.component, a.user, bounds, grow) }
     }
 
