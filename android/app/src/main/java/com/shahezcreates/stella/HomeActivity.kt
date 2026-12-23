@@ -165,6 +165,9 @@ class HomeRoot(context: Context) : FrameLayout(context) {
         val clear = sheets.none { it.isOpen } && hello == null
         for (v in listOf(face, dock, notch)) v.animate().alpha(if (clear) 1f else 0f).setDuration(180).start()
         if (!clear) notch.expand(false)
+        // the drawer covers the status bar with light glass in light mode, where white icons would vanish
+        @Suppress("DEPRECATION")
+        systemUiVisibility = if (drawer.isOpen && Look.light) SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
         motion()
     }
 

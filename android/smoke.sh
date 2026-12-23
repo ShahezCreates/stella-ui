@@ -25,14 +25,14 @@ adb shell input tap $((W / 2)) $((H * 86 / 100))   # "Start using Stella"
 shot 2-home 3
 swipe 20 45 80 55 1500; shot 3-melted 0
 swipe 50 75 50 30 150; shot 4-drawer
-adb shell input text "set"; shot 5-search
+adb shell input tap $((W / 2)) $((H * 10 / 100)); sleep 2; adb shell input text "ma"; shot 5-search
 adb shell input keyevent HOME; sleep 1
 swipe 50 35 50 80 150; shot 6-center
 adb shell input keyevent BACK; sleep 1
 swipe 50 65 50 65 1200; shot 7-settings
 adb shell input keyevent HOME; sleep 1
 adb shell cmd notification allow_listener $APP/$APP.MediaListener
-adb shell input tap $((W / 2)) $((H * 6 / 100)); shot 8-notch
+adb shell input tap $((W / 2)) $((H * 88 / 1000)); shot 8-notch
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb shell am start -n $APP/.MusicActivity; shot 9-music 3
 adb shell input keyevent HOME; sleep 1
