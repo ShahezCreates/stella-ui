@@ -133,7 +133,7 @@ class MusicView(context: Context) : View(context) {
         colour = song?.colour ?: Look.accent
         back = song?.art?.let {
             val tiny = Bitmap.createScaledBitmap(it.copy(Bitmap.Config.ARGB_8888, false), 12, 12, true)
-            Bitmap.createScaledBitmap(tiny, 180, 180, true)
+            Look.smooth(tiny, 180, 180)
         }
         turn(null)
         lines = null
@@ -185,12 +185,13 @@ class MusicView(context: Context) : View(context) {
 
     private fun background(c: Canvas) {
         c.drawColor(0xFF0A0A10.toInt())
+        p.color = Color.BLACK
         val b = back
         box.set(0f, 0f, width.toFloat(), height.toFloat())
         if (b != null) {
             box.inset(-(height - width) / 2f, 0f)
             c.drawBitmap(b, null, box, p)
-            c.drawColor(0x9E06060A.toInt())
+            c.drawColor(0x9606060A.toInt())
         } else {
             p.shader = LinearGradient(0f, 0f, 0f, height.toFloat(), Look.mix(0xFF0A0A10.toInt(), colour, 0.28f), 0xFF0A0A10.toInt(), Shader.TileMode.CLAMP)
             c.drawRect(box, p)

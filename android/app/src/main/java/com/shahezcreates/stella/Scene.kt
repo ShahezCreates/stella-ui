@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import java.util.Random
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -90,11 +91,12 @@ class Scene {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val still = Random(7)
+        paint.color = Color.BLACK   // a see-through colour left over from a frame would thin out the gradients
         paint.shader = LinearGradient(0f, 0f, 0f, h * 0.75f, sky, null, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
         paint.shader = null
         if (!day) stars(c, still, if (grey) 40 else 220)
-        if (!(grey && day)) orb(c, day)
+        if (!grey) orb(c, day)
         mountains(c, still, day, sky[2])
         base = b
 
@@ -140,8 +142,9 @@ class Scene {
     }
 
     private fun orb(c: Canvas, day: Boolean) {
-        val x = w * 0.74f
-        val y = h * 0.30f
+        paint.color = Color.BLACK
+        val x = w * 0.83f
+        val y = h * 0.135f
         val r = w * 0.055f
         val tone = if (day) 0xFFF1D6 else 0xDCE6FF
         paint.shader = RadialGradient(x, y, r * 7, intArrayOf(Look.alpha(tone, if (day) 130 else 60), Look.alpha(tone, 0)), null, Shader.TileMode.CLAMP)
@@ -152,6 +155,7 @@ class Scene {
     }
 
     private fun mountains(c: Canvas, r: Random, day: Boolean, haze: Int) {
+        paint.color = Color.BLACK
         val near = if (day) 0xFF22362F.toInt() else 0xFF04070E.toInt()
         val lake = kind == Kind.AURORA
         val floor = h * if (lake) 0.80f else 1f
@@ -202,7 +206,7 @@ class Scene {
             x += half * (0.9f + r.nextFloat() * 1.1f)
         }
         c.drawPath(p, paint)
-        c.drawRect(0f, h * 0.945f, w.toFloat(), h.toFloat(), paint)
+        c.drawRect(0f, h * 0.93f, w.toFloat(), h.toFloat(), paint)
     }
 
     /** One curtain of light: faint and violet at the top, bright green at its lower edge. */
@@ -252,27 +256,34 @@ class Scene {
             val nw = cells + 1
             val nh = max(2, cells * fh / fw) + 1
             val noise = IntArray(nw * nh) { Color.argb((r.nextFloat().pow(1.4f) * strength).toInt(), 238, 246, 255) }
-            c.drawBitmap(Bitmap.createBitmap(noise, nw, nh, Bitmap.Config.ARGB_8888), null, RectF(0f, 0f, fw.toFloat(), fh.toFloat()), picture)
+            c.drawBitmap(Look.smooth(Bitmap.createBitmap(noise, nw, nh, Bitmap.Config.ARGB_8888), fw, fh), 0f, 0f, null)
         }
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = RadialGradient(fw / 2f, fh / 2f, fh * 0.62f, intArrayOf(Color.argb(0, 245, 250, 255), Color.argb(20, 245, 250, 255), Color.argb(190, 245, 250, 255)), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, fw.toFloat(), fh.toFloat(), p)
         p.shader = null
         p.strokeCap = Paint.Cap.ROUND
-        repeat(26) { needle(c, p, r, r.nextFloat() * fw, r.nextFloat() * fh, r.nextFloat() * 6.28f, fw * (0.05f + 0.10f * r.nextFloat()), 0) }
+        repeat(9) {
+            val x = r.nextFloat() * fw
+            val y = r.nextFloat() * fh
+            val turn = r.nextFloat() * 6.28f
+            val size = fw * (0.06f + 0.12f * r.nextFloat())
+            for (arm in 0..5) needle(c, p, x, y, turn + arm * 1.047f, size, true)
+        }
         return out
     }
 
-    private fun needle(c: Canvas, p: Paint, r: Random, x: Float, y: Float, angle: Float, length: Float, depth: Int) {
-        val dx = kotlin.math.cos(angle) * length
+    /** One arm of an ice crystal, with a few shorter needles growing off it. */
+    private fun needle(c: Canvas, p: Paint, x: Float, y: Float, angle: Float, length: Float, branches: Boolean) {
+        val dx = cos(angle) * length
         val dy = sin(angle) * length
-        p.color = Color.argb(if (depth == 0) 120 else 80, 255, 255, 255)
-        p.strokeWidth = if (depth == 0) 1.1f else 0.7f
+        p.color = Color.argb(if (branches) 105 else 80, 255, 255, 255)
+        p.strokeWidth = if (branches) 0.9f else 0.7f
         c.drawLine(x, y, x + dx, y + dy, p)
-        if (depth == 2) return
-        for (i in 1..5) {
-            val k = i / 6f
-            for (side in intArrayOf(-1, 1)) needle(c, p, r, x + dx * k, y + dy * k, angle + side * 1.05f, length * 0.36f * (1 - k * 0.6f), depth + 1)
+        if (!branches) return
+        for (i in 1..4) {
+            val k = 0.2f + i * 0.17f
+            for (side in intArrayOf(-1, 1)) needle(c, p, x + dx * k, y + dy * k, angle + side * 1.047f, length * 0.42f * (1.1f - k), false)
         }
     }
 

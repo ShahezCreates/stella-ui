@@ -62,7 +62,7 @@ object Look {
         screenW = w.toFloat()
         screenH = h.toFloat()
         val tiny = Bitmap.createScaledBitmap(small, max(8, small.width / 5), max(8, small.height / 5), true)
-        val soft = Bitmap.createScaledBitmap(tiny, max(8, w / 6), max(8, h / 6), true)
+        val soft = smooth(Bitmap.createScaledBitmap(tiny, max(8, tiny.width / 2), max(8, tiny.height / 2), true), max(8, w / 6), max(8, h / 6))
         backdrop = soft
         shader = BitmapShader(soft, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         val (found, average) = colours(tiny)
@@ -71,6 +71,13 @@ object Look {
         light = if (preset.panel != null) preset.name == "Light" else !night
         panel = preset.panel ?: if (light) mix(0xFFF6F7FB.toInt(), average, 0.10f) else mix(0xFF10121A.toInt(), average, 0.22f)
         accent = preset.accent ?: hsl(hue(found), 0.62f, if (light) 0.48f else 0.66f)
+    }
+
+    /** Enlarges a small picture in steps, which rounds off the squares a single stretch would leave. */
+    fun smooth(b: Bitmap, w: Int, h: Int): Bitmap {
+        var s = b
+        while (s.width * 2 < w && s.height * 2 < h) s = Bitmap.createScaledBitmap(s, s.width * 2, s.height * 2, true)
+        return Bitmap.createScaledBitmap(s, w, h, true)
     }
 
     /** The most striking colour in a picture (plenty of it, saturated, not too dark) and its average. */

@@ -236,7 +236,7 @@ class FaceView(context: Context) : View(context) {
         val y = inset + (height - inset) * 0.17f + dp(40f)
         p.textAlign = Paint.Align.CENTER
         p.color = 0xFFFFFFFF.toInt()
-        p.setShadowLayer(dp(14f), 0f, dp(2f), 0x66000000)
+        p.setShadowLayer(dp(14f), 0f, dp(1f), 0x8C000000.toInt())
         p.typeface = medium
         p.textSize = dp(17f)
         c.drawText(DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEEdMMMM"), now).toString(), x, y, p)
@@ -272,7 +272,7 @@ class WelcomeView(context: Context, home: () -> Unit, done: () -> Unit) : FrameL
             gravity = Gravity.CENTER
             setLineSpacing(dp(4f), 1f)
             setPadding(0, 0, 0, px(26))
-        })
+        }, android.widget.LinearLayout.LayoutParams(px(320), -2))
         button("Make this my home screen", true, home)
         button("Connect my music", false) { askMusic(context) }
         button("Start using Stella", false, done)
