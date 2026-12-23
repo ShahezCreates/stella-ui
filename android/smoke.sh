@@ -18,7 +18,12 @@ swipe() { adb shell input swipe $((W * $1 / 100)) $((H * $2 / 100)) $((W * $3 / 
 timeout 240 adb shell am wait-for-broadcast-idle > /dev/null
 adb install test.apk
 adb logcat -c
-adb shell cmd role add-role-holder android.app.role.HOME $APP
+for try in 1 2 3 4 5; do
+  adb shell cmd role add-role-holder android.app.role.HOME $APP || true
+  adb shell cmd role get-role-holders android.app.role.HOME | grep -q $APP && break
+  if [ $try = 5 ]; then echo "Could not make Stella the home app."; exit 1; fi
+  sleep 15
+done
 adb shell input keyevent HOME
 shot 1-welcome 8
 adb shell input tap $((W / 2)) $((H * 86 / 100))   # "Start using Stella"
