@@ -2,6 +2,8 @@
 
 A home screen app that brings Stella UI to phones running Android 9 or newer. No root needed.
 
+**[Download StellaUI-Android.apk](https://github.com/ShahezCreates/stella-ui/raw/main/android/download/StellaUI-Android.apk)**
+
 | What | How |
 | --- | --- |
 | All apps and search | Swipe up |
@@ -44,4 +46,5 @@ What leaves the phone: a rough location worked out from the internet address (ge
 
 Needs JDK 17 or newer and the Android SDK. `./gradlew assembleRelease` makes `app/build/outputs/apk/release/`.
 To sign it, put a `keystore.properties` next to this file (see `app/build.gradle.kts`). Updates only install over a version signed with the same key.
+The signed build that people download is `download/StellaUI-Android.apk`; replace it with each new version.
 `smoke.sh` walks through every screen on an emulated phone; GitHub Actions runs it on each change here.
