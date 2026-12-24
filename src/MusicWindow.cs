@@ -691,46 +691,88 @@ public class MusicWindow : Form
     }
     string[] vibeLineWords; float bigPx = 118;
 
-    /// <summary>The reel look: sung words become points joined by thin lines; the word being sung is big, with a ring.</summary>
+    /// <summary>The reel look: a constellation. Each sung word becomes a star scattered over the screen, joined to the
+    /// one before by a thin line drawn as it's sung; two lines of the song build one constellation, then it starts afresh.</summary>
     void Reel(Graphics g, RectangleF area, int idx, string[] words, int shown, double wf)
     {
+        int page = idx / 2, first = page * 2;
+        // every word of this page, in order, with where it sits
+        var all = new List<string>(); int curAt;
+        if (idx > first) all.AddRange(LineText(first).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        int offset = all.Count;
+        all.AddRange(words);
         int n = words.Length;
-        var rnd = new Random(idx * 7919 + n);
-        var pts = new PointF[n];
-        float left = area.X + area.Width * 0.08f, right = area.Right - area.Width * 0.08f, mid = area.Y + area.Height * 0.5f;
-        for (int i = 0; i < n; i++)
+        double prog = wf / Math.Max(1, n), tot = words.Sum(w => w.Length + 2.0), acc = 0; int cur = n - 1;
+        for (int i = 0; i < n; i++) { acc += (words[i].Length + 2.0) / tot; if (prog < acc) { cur = i; break; } }
+        curAt = offset + cur;
+        double into = 0; { double a0 = 0; for (int i = 0; i < cur; i++) a0 += (words[i].Length + 2.0) / tot; double span = (words[cur].Length + 2.0) / tot; into = Math.Clamp((prog - a0) / Math.Max(1e-6, span), 0, 1); }
+
+        // scattered positions, the same every frame for this page, kept apart from each other
+        if (reelPage != page || reelPts == null || reelPts.Length < all.Count)
         {
-            float x = n == 1 ? area.X + area.Width / 2 : left + (right - left) * i / (n - 1);
-            x += (float)(rnd.NextDouble() - 0.5) * (right - left) / Math.Max(2, n) * 0.5f;
-            float y = mid + (float)(Math.Sin(i * 1.3 + idx) * area.Height * 0.16 + (rnd.NextDouble() - 0.5) * area.Height * 0.12);
-            pts[i] = new PointF(x, y);
+            var rnd = new Random(page * 7919 + 17);
+            var pts = new List<PointF>();
+            float x0 = area.X + area.Width * 0.06f, x1 = area.Right - area.Width * 0.06f, y0 = area.Y + area.Height * 0.12f, y1 = area.Bottom - area.Height * 0.12f;
+            float minD = Math.Min(area.Width, area.Height) * 0.11f;
+            for (int i = 0; i < Math.Max(all.Count, 40); i++)
+            {
+                PointF best = default; float bestD = -1;
+                for (int tries = 0; tries < 24; tries++)
+                {
+                    var c = new PointF(x0 + (float)rnd.NextDouble() * (x1 - x0), y0 + (float)rnd.NextDouble() * (y1 - y0));
+                    float d = pts.Count == 0 ? 9999 : pts.Min(q => (float)Math.Sqrt((q.X - c.X) * (q.X - c.X) + (q.Y - c.Y) * (q.Y - c.Y)));
+                    if (d > bestD) { bestD = d; best = c; }
+                    if (d > minD * 1.6f) break;
+                }
+                pts.Add(best);
+            }
+            reelPts = pts.ToArray(); reelPage = page;
         }
-        using (var pen = new Pen(Color.FromArgb(120, 255, 255, 255), 1.1f * s)) for (int i = 1; i < shown; i++) g.DrawLine(pen, pts[i - 1], pts[i]);
-        using var small = Theme.Current.MakeFont(14 * s);
-        using var big = Theme.Current.MakeFont(48 * s, FontStyle.Bold);
-        using var dot = new SolidBrush(Color.FromArgb(230, 255, 255, 255));
-        for (int i = 0; i < shown; i++)
+        var P = reelPts;
+
+        // the lines: each one is drawn out towards the next star as that word is sung
+        using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 1.0f * s))
+            for (int i = 1; i <= curAt; i++)
+            {
+                var a1 = P[i - 1]; var b1 = P[i];
+                float k = i == curAt ? (float)Math.Min(1, into * 3.5) : 1;
+                var e = new PointF(a1.X + (b1.X - a1.X) * k, a1.Y + (b1.Y - a1.Y) * k);
+                pen.Color = Color.FromArgb(i > curAt - 6 ? 170 : 115, 255, 255, 255);
+                g.DrawLine(pen, a1, e);
+            }
+
+        using var small = Theme.Current.MakeFont(13 * s);
+        using var big = Theme.Current.MakeFont(30 * s, FontStyle.Bold);
+        for (int i = 0; i <= curAt; i++)
         {
-            var p = pts[i];
-            g.FillEllipse(dot, p.X - 2.6f * s, p.Y - 2.6f * s, 5.2f * s, 5.2f * s);
-            if (i == shown - 1)
-            {
-                float age = (float)Math.Clamp((wf - i) * 3, 0, 1);
-                float rr = (14 + 4 * (1 - age)) * s;
-                using (var ring = new Pen(Color.FromArgb((int)(200 * age + 55), 255, 255, 255), 1.4f * s))
-                { g.DrawEllipse(ring, p.X - rr, p.Y - rr, rr * 2, rr * 2); g.DrawLine(ring, p.X - rr * 1.6f, p.Y, p.X + rr * 1.6f, p.Y); g.DrawLine(ring, p.X, p.Y - rr * 1.6f, p.X, p.Y + rr * 1.6f); }
-                var sz = g.MeasureString(words[i], big);
-                float tx = Math.Clamp(p.X - sz.Width / 2, area.X, area.Right - sz.Width), ty = p.Y + 22 * s;
-                using (var glow = new SolidBrush(Color.FromArgb(40, c1))) g.DrawString(words[i], big, glow, tx + 2 * s, ty + 2 * s);
-                using var wb = new SolidBrush(Color.FromArgb((int)(255 * (0.3f + 0.7f * age)), 255, 255, 255));
-                g.DrawString(words[i], big, wb, tx, ty);
-            }
-            else
-            {
-                using var wb = new SolidBrush(Color.FromArgb(185, 255, 255, 255));
-                g.DrawString(words[i], small, wb, p.X + 6 * s, p.Y - 22 * s);
-            }
+            var p = P[i]; bool now = i == curAt;
+            float pop = now ? (float)Math.Min(1, into * 4) : 1;
+            float r = (now ? 9f + 3f * flash : 4.2f) * s * (now ? 0.6f + 0.4f * pop : 1);
+            Sparkle(g, p, r, now ? 255 : 215, now);
+            string w = all[i];
+            var f = now ? big : small;
+            var sz = g.MeasureString(w, f, PointF.Empty, Tight);
+            float tx = p.X - sz.Width / 2, ty = p.Y + (now ? 12 : 7) * s;
+            if (i % 3 == 1 && !now) ty = p.Y - sz.Height - 7 * s;
+            tx = Math.Clamp(tx, area.X, area.Right - sz.Width);
+            if (now)
+                using (var glow = new SolidBrush(Color.FromArgb((int)(60 * pop), c1))) g.DrawString(w, f, glow, tx + 1.5f * s, ty + 1.5f * s, Tight);
+            using var wb = new SolidBrush(Color.FromArgb(now ? (int)(110 + 145 * pop) : 175, 255, 255, 255));
+            g.DrawString(w, f, wb, tx, ty, Tight);
         }
+    }
+    int reelPage = -1; PointF[] reelPts;
+
+    /// <summary>A four-pointed star of light.</summary>
+    void Sparkle(Graphics g, PointF c, float r, int alpha, bool glow)
+    {
+        if (glow)
+            using (var gb = new SolidBrush(Color.FromArgb(alpha / 6, 255, 255, 255))) g.FillEllipse(gb, c.X - r * 1.4f, c.Y - r * 1.4f, r * 2.8f, r * 2.8f);
+        float w = r * 0.28f;
+        var pts = new[] { new PointF(c.X, c.Y - r), new PointF(c.X + w, c.Y - w), new PointF(c.X + r, c.Y), new PointF(c.X + w, c.Y + w),
+                          new PointF(c.X, c.Y + r), new PointF(c.X - w, c.Y + w), new PointF(c.X - r, c.Y), new PointF(c.X - w, c.Y - w) };
+        using var b = new SolidBrush(Color.FromArgb(alpha, 255, 255, 255));
+        g.FillPolygon(b, pts);
     }
 
     /// <summary>Centre stage: the whole line, big, lighting up word by word; the lines around it are soft.</summary>
