@@ -452,6 +452,18 @@ public class DockWindow : LayeredWindow
         return -1;
     }
 
+    IntPtr beforeClick;   // the window that was in front the moment the dock was clicked
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x21 /*WM_MOUSEACTIVATE*/ || m.Msg == 0x201 /*WM_LBUTTONDOWN*/)
+        {
+            var f = GetForegroundWindow();
+            GetWindowThreadProcessId(f, out uint p);
+            if (p != (uint)Environment.ProcessId) beforeClick = f;
+        }
+        base.WndProc(ref m);
+    }
+
     void OnMouseUp(object sender, MouseEventArgs e)
     {
         int i = SlotAt(e.Location);
@@ -468,9 +480,14 @@ public class DockWindow : LayeredWindow
         if (sl.Drawer) { App.ToggleDrawer(); return; }
         if (sl.Windows.Count > 0)
         {
+            // clicking the dock can make the dock itself the active window, so look at the app that was in front before
             IntPtr fg = GetForegroundWindow();
+            GetWindowThreadProcessId(fg, out uint fgPid);
+            if (fg == IntPtr.Zero || fgPid == (uint)Environment.ProcessId) fg = beforeClick;
             int at = sl.Windows.IndexOf(fg);
-            if (at >= 0 && sl.Windows.Count == 1) { ShowWindow(fg, SW_MINIMIZE); return; }
+            if (at < 0 && fg != IntPtr.Zero) at = sl.Windows.IndexOf(GetAncestor(fg, 3 /*GA_ROOTOWNER*/));
+            // the app is already in front: clicking it again tucks it away, like the Windows taskbar
+            if (at >= 0 && !IsIconic(sl.Windows[at])) { ShowWindow(sl.Windows[at], SW_MINIMIZE); return; }
             // cycle through this app's windows, most recently used first
             IntPtr win = at >= 0 ? sl.Windows[(at + 1) % sl.Windows.Count] : sl.Windows[0];
             if (IsIconic(win)) ShowWindow(win, SW_RESTORE);
