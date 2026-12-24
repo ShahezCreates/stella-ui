@@ -57,7 +57,8 @@ public class Settings
     public bool NotchReplacesBar { get; set; }
     public List<WidgetSpec> Widgets { get; set; }
     public DateTime LastUpdateCheck { get; set; }
-    public string LyricStyle { get; set; } = "reel";
+    public string LyricStyle { get; set; } = "vibe";
+    public bool VibeIntroduced { get; set; }
 
     public static string Folder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StellaUI");
     /// <summary>Carry settings over from the old Frost name, so pinned apps and choices survive the rename.</summary>
@@ -81,6 +82,7 @@ public class Settings
         s ??= new Settings();
         if (s.DockItems == null || s.DockItems.Count == 0) s.DockItems = DefaultDock();
         // 0.7.7: back to Windows' own window buttons (the Mac ones stay available in the menu)
+        if (!s.VibeIntroduced) { s.LyricStyle = "vibe"; s.VibeIntroduced = true; s.Save(); }
         if (!s.MacButtonsReset) { s.MacButtons = false; s.MacButtonsReset = true; s.Save(); }
         return s;
     }

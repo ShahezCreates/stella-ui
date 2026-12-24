@@ -16,7 +16,7 @@ namespace Frost;
 /// Esc hides it; the song keeps playing. It only draws while it's on screen.</summary>
 public class MusicWindow : Form
 {
-    readonly Timer frame = new() { Interval = 33 };
+    readonly Timer frame = new() { Interval = 22 };
     readonly Timer resync = new() { Interval = 4000 };
     Bitmap bg; string bgFor;
     Color c1 = Color.FromArgb(120, 140, 255), c2 = Color.FromArgb(255, 120, 200);
@@ -98,7 +98,7 @@ public class MusicWindow : Form
             case Keys.Right: App.Media.Command("next"); break;
             case Keys.Left: App.Media.Command("prev"); break;
             case Keys.Tab: NextStyle(e.Shift ? -1 : 1); break;
-            case >= Keys.D1 and <= Keys.D6: SetStyle(Styles[e.KeyCode - Keys.D1].key); break;
+            case >= Keys.D1 and <= Keys.D7: SetStyle(Styles[e.KeyCode - Keys.D1].key); break;
             default: return;
         }
         e.Handled = e.SuppressKeyPress = true;
@@ -204,7 +204,7 @@ public class MusicWindow : Form
     // ---------------- drawing ----------------
     readonly List<(RectangleF r, Action a)> hits = new();
     static readonly (string key, string name)[] Styles =
-        { ("reel", "Reel"), ("spotlight", "Spotlight"), ("typewriter", "Typewriter"), ("stack", "Stack"), ("flow", "Flow"), ("minimal", "Minimal") };
+        { ("vibe", "Vibe"), ("reel", "Reel"), ("spotlight", "Spotlight"), ("typewriter", "Typewriter"), ("stack", "Stack"), ("flow", "Flow"), ("minimal", "Minimal") };
     string Style { get { var k = App.Settings.LyricStyle; return Styles.Any(x => x.key == k) ? k : "reel"; } }
     void SetStyle(string k) { App.Settings.LyricStyle = k; App.Settings.Save(); layouts.Clear(); Invalidate(); }
     void NextStyle(int dir) { int i = Array.FindIndex(Styles, x => x.key == Style); SetStyle(Styles[(i + dir + Styles.Length) % Styles.Length].key); }
@@ -571,10 +571,125 @@ public class MusicWindow : Form
             case "stack": Stack(g, area, words, shown, wf); break;
             case "flow": DrawLine(g, idx, wf / Math.Max(1, words.Length), 1, (int)area.Width, (int)area.Height, area); break;
             case "minimal": Minimal(g, area, words, shown, wf); break;
+            case "vibe": Vibe(g, area, idx, words, wf); break;
             default: Reel(g, area, idx, words, shown, wf); break;
         }
         foreach (var k in layouts.Keys.Where(k => k < idx - 1 || k > idx + 1).ToList()) layouts.Remove(k);
     }
+
+    // ---- Vibe: one word at a time, huge, punching in on the beat, with the words just sung stacked small above it
+    //      and streaks of light rushing out from the middle, faster and brighter the harder the song hits ----
+    struct Streak { public float a, d, v, len; }
+    readonly Streak[] streaks = new Streak[70];
+    bool streaksReady; DateTime lastVibe = DateTime.Now;
+    int vibeLine = -1, vibeWord = -1; DateTime vibeAt = DateTime.Now; string vibeOld; PointF vibeOldAt; float vibeOldSize;
+    static string vibeFamily;
+    Font VibeFont(float px)
+    {
+        if (vibeFamily == null)
+        {
+            vibeFamily = "";
+            foreach (var f in new[] { "Segoe UI Black", "Arial Black", "Segoe UI Variable Display" })
+                try { using var ff = new FontFamily(f); vibeFamily = f; break; } catch { }
+        }
+        if (vibeFamily == "") return Theme.Current.MakeFont(px, FontStyle.Bold);
+        return new Font(vibeFamily, px, vibeFamily == "Segoe UI Variable Display" ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+    }
+
+    void Vibe(Graphics g, RectangleF area, int idx, string[] words, double wf)
+    {
+        var now = DateTime.Now;
+        float dt = (float)Math.Min(0.1, (now - lastVibe).TotalSeconds); lastVibe = now;
+        float cx = area.X + area.Width / 2, cy = area.Y + area.Height * 0.56f;
+
+        // which word is being sung: longer words get a little more time
+        int n = words.Length;
+        double prog = wf / Math.Max(1, n), tot = words.Sum(w => w.Length + 2.0), acc = 0; int cur = n - 1;
+        for (int i = 0; i < n; i++) { acc += (words[i].Length + 2.0) / tot; if (prog < acc) { cur = i; break; } }
+
+        // light streaks rushing outwards
+        var rnd = jitter;
+        float maxD = (float)Math.Sqrt(Width * Width + Height * Height) / 2;
+        if (!streaksReady)
+        {
+            for (int i = 0; i < streaks.Length; i++) streaks[i] = new Streak { a = (float)(rnd.NextDouble() * Math.PI * 2), d = (float)(rnd.NextDouble() * maxD), v = 0.6f + (float)rnd.NextDouble(), len = 0.5f + (float)rnd.NextDouble() };
+            streaksReady = true;
+        }
+        float drive = 0.25f + level * 1.4f + flash * 1.6f;
+        using (var pen = new Pen(Color.White, 1.3f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            for (int i = 0; i < streaks.Length; i++)
+            {
+                ref var st = ref streaks[i];
+                st.d += st.v * drive * 520 * s * dt * (0.35f + st.d / maxD);
+                if (st.d > maxD) { st.d = 60 * s + (float)rnd.NextDouble() * 140 * s; st.a = (float)(rnd.NextDouble() * Math.PI * 2); st.v = 0.6f + (float)rnd.NextDouble(); }
+                float near = st.d / maxD, L = (10 + 70 * st.len * drive) * s * (0.3f + near);
+                float ca = (float)Math.Cos(st.a), sa = (float)Math.Sin(st.a) * 0.62f;
+                int alpha = (int)Math.Clamp((40 + 160 * Math.Min(1, drive * 0.6f)) * Math.Min(1, near * 3), 0, 230);
+                if (alpha < 6) continue;
+                pen.Color = Color.FromArgb(alpha, 255, 255, 255);
+                g.DrawLine(pen, cx + ca * st.d, cy + sa * st.d, cx + ca * (st.d + L), cy + sa * (st.d + L));
+            }
+
+        // a new word: the old one is thrown off with a blur trail
+        if (idx != vibeLine || cur != vibeWord)
+        {
+            if (vibeWord >= 0) { vibeOld = vibeLineWords != null && vibeWord < vibeLineWords.Length ? vibeLineWords[vibeWord] : null; vibeOldAt = new PointF(cx, cy); vibeOldSize = bigPx; }
+            vibeLine = idx; vibeWord = cur; vibeAt = now; vibeLineWords = words;
+        }
+        double age = (now - vibeAt).TotalSeconds;
+
+        // the words just sung, small, stacked above
+        using (var f1 = VibeFont(30 * s)) using (var f2 = VibeFont(22 * s))
+        {
+            for (int k = 1; k <= 2 && cur - k >= 0; k++)
+            {
+                var f = k == 1 ? f1 : f2;
+                string w = words[cur - k];
+                var sz = g.MeasureString(w, f, PointF.Empty, Tight);
+                float side = ((cur - k) % 2 == 0 ? -1 : 1) * (18 + 26 * k) * s;
+                float y = cy - (60 + 40 * k) * s * (bigPx / (110 * s)) - (float)(Math.Min(1, age * 6) * 6 * s);
+                using var b = new SolidBrush(Color.FromArgb(k == 1 ? 200 : 110, 255, 255, 255));
+                g.DrawString(w, f, b, cx - sz.Width / 2 + side, y - sz.Height / 2, Tight);
+            }
+        }
+
+        // the outgoing word: falls and stretches away, smeared
+        if (vibeOld != null && age < 0.22)
+        {
+            float k = (float)(age / 0.22);
+            using var f = VibeFont(vibeOldSize * (1 + 0.15f * k));
+            var sz = g.MeasureString(vibeOld, f, PointF.Empty, Tight);
+            for (int j = 0; j < 6; j++)
+            {
+                float off = (k * 90 + j * 9 * (1 + k * 2)) * s;
+                using var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - k) * (1 - j / 6f)), 255, 255, 255));
+                g.DrawString(vibeOld, f, b, vibeOldAt.X - sz.Width / 2, vibeOldAt.Y - sz.Height / 2 + off, Tight);
+            }
+        }
+
+        // the word being sung: big, punching in, kicked by the beat
+        string word = words[cur];
+        float fit = area.Width * 0.8f;
+        bigPx = 118 * s;
+        using (var probe = VibeFont(bigPx)) { float w0 = g.MeasureString(word, probe, PointF.Empty, Tight).Width; if (w0 > fit) bigPx *= fit / w0; }
+        float pop = (float)Math.Clamp(age / 0.16, 0, 1);
+        float scale = 1.32f - 0.32f * (float)(1 - Math.Pow(1 - pop, 3)) + flash * 0.06f;
+        using (var f = VibeFont(bigPx * scale))
+        {
+            var sz = g.MeasureString(word, f, PointF.Empty, Tight);
+            float x = cx - sz.Width / 2, y = cy - sz.Height / 2 - (1 - pop) * 26 * s;
+            // arrival smear, then a soft glow
+            if (pop < 1)
+                for (int j = 1; j <= 4; j++)
+                    using (var b = new SolidBrush(Color.FromArgb((int)(70 * (1 - pop) / j), 255, 255, 255)))
+                        g.DrawString(word, f, b, x, y - j * 12 * s * (1 - pop), Tight);
+            using (var glow = new SolidBrush(Color.FromArgb((int)(40 + 50 * flash), c1)))
+            { g.DrawString(word, f, glow, x - 3 * s, y + 3 * s, Tight); g.DrawString(word, f, glow, x + 3 * s, y - 2 * s, Tight); }
+            using var wb = new SolidBrush(Color.FromArgb((int)(255 * Math.Min(1, 0.35 + pop)), 255, 255, 255));
+            g.DrawString(word, f, wb, x, y, Tight);
+        }
+    }
+    string[] vibeLineWords; float bigPx = 118;
 
     /// <summary>The reel look: sung words become points joined by thin lines; the word being sung is big, with a ring.</summary>
     void Reel(Graphics g, RectangleF area, int idx, string[] words, int shown, double wf)

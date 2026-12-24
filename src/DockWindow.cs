@@ -52,8 +52,8 @@ public class DockWindow : LayeredWindow
         Text = "Stella UI Dock";
         AllowDrop = true;
         AppBarEdge = ABE_BOTTOM;
-        anim.Tick += (_, _) => Tick();
-        running.Tick += (_, _) => RefreshRunning();
+        anim.Tick += (_, _) => { TrackFront(); Tick(); };
+        running.Tick += (_, _) => { TrackFront(); RefreshRunning(); };
         FullscreenAppChanged += full => { hiddenForFullscreen = full; if (full) { Hide(); preview.HidePreview(); } else if (App.Settings.Dock) Show(); };
         MouseUp += OnMouseUp;
         DragEnter += (_, e) => e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
@@ -452,7 +452,14 @@ public class DockWindow : LayeredWindow
         return -1;
     }
 
-    IntPtr beforeClick;   // the window that was in front the moment the dock was clicked
+    IntPtr beforeClick; static int clickLogs;
+    void TrackFront()
+    {
+        var f = GetForegroundWindow();
+        if (f == IntPtr.Zero) return;
+        GetWindowThreadProcessId(f, out uint p);
+        if (p != (uint)Environment.ProcessId) beforeClick = f;
+    }   // the window that was in front the moment the dock was clicked
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x21 /*WM_MOUSEACTIVATE*/ || m.Msg == 0x201 /*WM_LBUTTONDOWN*/)
@@ -486,6 +493,7 @@ public class DockWindow : LayeredWindow
             if (fg == IntPtr.Zero || fgPid == (uint)Environment.ProcessId) fg = beforeClick;
             int at = sl.Windows.IndexOf(fg);
             if (at < 0 && fg != IntPtr.Zero) at = sl.Windows.IndexOf(GetAncestor(fg, 3 /*GA_ROOTOWNER*/));
+            if (clickLogs++ < 30) App.LogLine($"dock click: {sl.Item?.Name ?? "?"} now-front {ClassOf(GetForegroundWindow())} before {ClassOf(beforeClick)} using {ClassOf(fg)} 0x{fg.ToInt64():X} windows [{string.Join(",", sl.Windows.Select(w => "0x" + w.ToInt64().ToString("X") + (IsIconic(w) ? " min" : "")))}] match {at}");
             // the app is already in front: clicking it again tucks it away, like the Windows taskbar
             if (at >= 0 && !IsIconic(sl.Windows[at])) { ShowWindow(sl.Windows[at], SW_MINIMIZE); return; }
             // cycle through this app's windows, most recently used first
