@@ -474,6 +474,7 @@ public class DockWindow : LayeredWindow
     void OnMouseUp(object sender, MouseEventArgs e)
     {
         int i = SlotAt(e.Location);
+        if (clickLogs < 30 && e.Button == MouseButtons.Left) { clickLogs++; App.LogLine($"dock click: at {e.Location} slot {i}" + (i >= 0 ? $" {slots[i].Name} running {slots[i].Running} windows {slots[i].Windows.Count} front {ClassOf(GetForegroundWindow())}" : "")); }
         if (i < 0) return;
         var sl = slots[i];
         preview.HidePreview(); previewIndex = -1;
