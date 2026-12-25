@@ -1,4 +1,4 @@
-# Stella UI updater: fetches the newest build from your private stella-ui repo and installs it.
+# Stella UI updater: fetches the newest build from the stella-ui repo and installs it.
 param([string]$Install = "D:\Windows CodeBase\StellaUI")
 $ErrorActionPreference = "Stop"
 $repo = Join-Path $env:LOCALAPPDATA "StellaUI\updates"
