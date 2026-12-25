@@ -15,7 +15,6 @@ public class DockItem
 
 public class Settings
 {
-    public string Scene { get; set; } = "ice";   // ice | weather | aurora | off
     public bool DesktopWidget { get; set; } = true;
     public bool MenuBar { get; set; } = true;
     public bool Dock { get; set; } = true;

@@ -237,7 +237,7 @@ public static class App
         housekeeping.Start();
 
         ApplyChrome();
-        Wallpapers.Apply(Settings.Scene);
+        Wallpapers.RestoreOwn();
         await RefreshLook();
         DeskWidgets.Apply();
         if (Settings.HelloOnStart) try { new HelloWindow().Play(); } catch (Exception ex) { LogError(ex); }
@@ -310,13 +310,6 @@ public static class App
         WindowFx.Apply();
     }
 
-    public static void SetScene(string scene)
-    {
-        Settings.Scene = scene;
-        Settings.Save();
-        Wallpapers.Apply(scene);
-        _ = RefreshLook();
-    }
 
     /// <summary>Re-reads the wallpaper colours and light/dark mode; redraws everything if they changed.</summary>
     static async Task RefreshLook()

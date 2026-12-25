@@ -751,8 +751,6 @@ public class CenterWindow : LayeredWindow
         Heading(g, "Stella UI look", r.X, y, r.Width); y += 20 * s;
         float x = r.X;
         foreach (var name in Theme.PresetNames) { string n = name; Chip(g, ref x, y, name == "Auto" ? "Auto (match wallpaper)" : name, (st.ThemeName ?? "Auto") == name, () => { App.SetTheme(n); Render(); }); }
-        y += 36 * s; x = r.X;
-        foreach (var (key, label) in Wallpapers.All) { string k = key; Chip(g, ref x, y, label, st.Scene == key, () => { App.SetScene(k); Render(); }); }
         y += 44 * s;
 
         Heading(g, "Behaviour", r.X, y, r.Width); y += 20 * s; x = r.X;

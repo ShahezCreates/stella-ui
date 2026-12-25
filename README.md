@@ -20,7 +20,7 @@ Stella UI checks for a new version once a day and shows a note when one is ready
 
 | What | How |
 | --- | --- |
-| Stella menu (themes, wallpapers, settings) | Right-click the notch |
+| Stella menu (themes, settings) | Right-click the notch |
 | Stella Center | Click the notch, or hover it and pick a tab |
 | All apps and search | Press the Windows key |
 | Dock | Bottom of the screen. Hover the bottom edge when an app covers it |

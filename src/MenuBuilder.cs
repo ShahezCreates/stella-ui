@@ -139,14 +139,6 @@ public static class MenuBuilder
             (into ?? m.Items).Add(it);
             return it;
         }
-        var wall = Sub("Wallpaper");
-        foreach (var (key, label) in Wallpapers.All)
-        {
-            if (key == "off") wall.DropDownItems.Add(new ToolStripSeparator());
-            var it = new ToolStripMenuItem(label) { Checked = s.Scene == key };
-            it.Click += (_, _) => App.SetScene(key);
-            wall.DropDownItems.Add(it);
-        }
         var theme = Sub("Theme");
         foreach (var name in Theme.PresetNames)
         {
