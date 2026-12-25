@@ -1,0 +1,55 @@
+name: Android
+
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    # Builds the shrunk release app and runs it on an emulated phone. The app it installs is signed
+    # with a throwaway key: the one people download is signed with Stella UI's own key, kept outside the repo.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build
+        working-directory: android
+        run: ./gradlew assembleRelease
+      - name: Start a phone
+        run: |
+          sudo chmod 666 /dev/kvm
+          # without this, avdmanager and the emulator look in different folders on GitHub's machines
+          export ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p $ANDROID_AVD_HOME
+          SDK=$ANDROID_HOME/cmdline-tools/latest/bin
+          yes | $SDK/sdkmanager "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
+          echo no | $SDK/avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
+          nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          trap 'tail -40 emulator.log' ERR
+          timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+      - name: Use the app
+        run: |
+          export PATH=$ANDROID_HOME/platform-tools:$PATH
+          bash android/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: screens
+      - name: Print a contact sheet
+        if: always()
+        run: |
+          sudo apt-get install -y -qq imagemagick > /dev/null
+          montage $(ls screens/*.png | sort -V) -resize 380x -tile 5x -geometry +4+4 -quality 72 sheet.jpg
+          echo SHEET; base64 -w 4000 sheet.jpg; echo END
