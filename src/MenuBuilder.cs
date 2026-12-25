@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace Frost;
 
-/// <summary>The Frost menu, shared by the tray icon and the menu bar's snowflake.</summary>
+/// <summary>The Stella menu, shared by the tray icon and the menu bar's snowflake.</summary>
 public static class MenuBuilder
 {
     /// <summary>Colours taken from the live theme, so the menu matches the notch, dock and Center glass.</summary>
@@ -187,7 +187,6 @@ public static class MenuBuilder
         desk.DropDownItems.Add("Set weather location…", null, (_, _) => App.AskLocation());
 
         var win = Sub("Windows");
-        win.DropDownItems.Add(Check("Mac-style window buttons", s.MacButtons, v => { s.MacButtons = v; App.SettingsChanged(); }));
         win.DropDownItems.Add(Check("Window animations (open, close, minimise)", s.WindowEffects, v => { s.WindowEffects = v; App.SettingsChanged(); }));
         win.DropDownItems.Add(Check("Stella notifications (pop out of the notch)", s.CoolNotifications, v => { s.CoolNotifications = v; App.SettingsChanged(); }));
         win.DropDownItems.Add(new ToolStripSeparator());

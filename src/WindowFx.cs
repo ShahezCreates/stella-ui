@@ -38,8 +38,7 @@ public static class WindowFx
     static readonly Dictionary<IntPtr, (Rectangle r, bool zoomed)> known = new();
     static readonly Dictionary<IntPtr, DateTime> shownAt = new(), minimizedAt = new(), restoredAt = new();
     static DateTime lastFx = DateTime.MinValue, lastSwitch = DateTime.MinValue;
-    static Timer refresh, settle, heal; static int healLogs;
-    static CaptionButtons caption;
+    static Timer refresh, settle;
     internal static int Active;
 
     public static bool Effects => App.Settings.WindowEffects;
@@ -55,35 +54,14 @@ public static class WindowFx
             if (h != IntPtr.Zero) hooks.Add(h);
         }
         refresh = new Timer { Interval = 2500 };
-        refresh.Tick += (_, _) => { if (Effects) Capture(fg, false); caption?.Resample(); };
+        refresh.Tick += (_, _) => { if (Effects) Capture(fg, false); };
         refresh.Start();
-        // self-heal: if the buttons ever lose their window while an app is in front, put them back
-        heal = new Timer { Interval = 700 };
-        heal.Tick += (_, _) =>
-        {
-            try
-            {
-                if (!App.Settings.MacButtons || caption == null) return;
-                var f = GetForegroundWindow();
-                if (caption.Target != f && IsApp(f, true))
-                {
-                    if (healLogs++ < 10) App.LogLine($"window buttons: re-attached to {ClassOf(f)} (had {(caption.Target == IntPtr.Zero ? "none" : ClassOf(caption.Target))})");
-                    fg = IntPtr.Zero; Focus(f, false);
-                }
-                else if (caption.Target == f && !caption.Visible) caption.Follow();
-            }
-            catch { }
-        };
-        heal.Start();
         settle = new Timer { Interval = 450 };
         settle.Tick += (_, _) => { settle.Stop(); if (!Effects) return; if (Active > 0 || hidden.ContainsKey(fg)) { settle.Interval = 250; settle.Start(); return; } settle.Interval = 450; Capture(fg, false); };
-        caption = new CaptionButtons();
-        CaptionFinder.Start();
-        CaptionFinder.Found += h => { if (caption != null && caption.Target == h) caption.Follow(); };
         foreach (var w in AppWindows()) shownAt[w] = DateTime.MinValue;
         Apply();
         Focus(GetForegroundWindow(), false);
-        App.LogLine($"window fx: {hooks.Count} hooks, effects {(Effects ? "on" : "off")}, mac buttons {(App.Settings.MacButtons ? "on" : "off")}");
+        App.LogLine($"window fx: {hooks.Count} hooks, effects {(Effects ? "on" : "off")}");
     }
 
     /// <summary>Called when settings change.</summary>
@@ -92,7 +70,6 @@ public static class WindowFx
         if (!started) return;
         try { Switches.SetMinAnimate(Effects ? 0 : 1); } catch { }
         if (!Effects) { snap?.Dispose(); snap = null; }
-        caption?.Follow();
     }
 
     public static void Stop()
@@ -102,9 +79,8 @@ public static class WindowFx
         foreach (var h in hooks) UnhookWinEvent(h);
         hooks.Clear();
         if (locHook != IntPtr.Zero) { UnhookWinEvent(locHook); locHook = IntPtr.Zero; }
-        refresh?.Stop(); settle?.Stop(); heal?.Stop();
+        refresh?.Stop(); settle?.Stop();
         foreach (var kv in new List<KeyValuePair<IntPtr, (long ex, DateTime at)>>(hidden)) Unhide(kv.Key, kv.Value.ex);
-        try { caption?.Close(); } catch { }
         snap?.Dispose(); snap = null;
     }
 
@@ -117,11 +93,10 @@ public static class WindowFx
             switch (ev)
             {
                 case FG: Focus(h, true); break;
-                case MOVESTART: if (h == fg) { moving = true; caption.Away(); } break;
-                case MOVEEND: if (h == fg) { moving = false; Track(h, false); caption.Follow(); Settle(); } break;
+                case MOVESTART: if (h == fg) moving = true; break;
+                case MOVEEND: if (h == fg) { moving = false; Track(h, false); Settle(); } break;
                 case MINSTART:
                     minimizedAt[h] = now;
-                    if (h == fg) caption.Detach();
                     if (Effects && snap != null && snap.Hwnd == h) Play(new BlackHoleFx(Take()));
                     break;
                 case MINEND:
@@ -147,11 +122,11 @@ public static class WindowFx
                         var sn = Take();
                         if (!wasMin && Effects && (now - sn.At).TotalSeconds < 90) Play(new DisperseFx(sn)); else sn.Dispose();
                     }
-                    if (h == fg) { caption.Detach(); fg = IntPtr.Zero; }
-                    if (ev == DESTROY) { CaptionFinder.Forget(h); known.Remove(h); shownAt.Remove(h); minimizedAt.Remove(h); restoredAt.Remove(h); }
+                    if (h == fg) fg = IntPtr.Zero;
+                    if (ev == DESTROY) { known.Remove(h); shownAt.Remove(h); minimizedAt.Remove(h); restoredAt.Remove(h); }
                     break;
                 case LOC:
-                    if (h == fg && !moving && !IsIconic(h)) { Track(h, true); caption.Follow(); Settle(); }
+                    if (h == fg && !moving && !IsIconic(h)) { Track(h, true); Settle(); }
                     break;
             }
         }
@@ -266,18 +241,12 @@ public static class WindowFx
 
     static void Focus(IntPtr h, bool fx)
     {
-        if (!IsApp(h, true))
-        {
-            // menus, tooltips, the taskbar, the desktop: keep the buttons where they are (they turn grey, like a Mac)
-            caption?.Follow();
-            return;
-        }
+        if (!IsApp(h, true)) return;   // menus, tooltips, the taskbar, the desktop
         var now = DateTime.Now;
         var prev = fg;
         fg = h;
         WatchLocation(h);
         Track(h, false);
-        caption.Attach(h);
         if (prev == h) return;
         if (snap != null && snap.Hwnd != h) { snap.Dispose(); snap = null; }
         Settle();
@@ -957,303 +926,4 @@ public class SwitchFx : Fx
             g.FillEllipse(dot, hp.X - 2.6f * s, hp.Y - 2.6f * s, 5.2f * s, 5.2f * s);
         }
     }
-}
-
-// ======================================================================
-// Mac-style window buttons
-// ======================================================================
-
-/// <summary>Covers the active window's own minimise / maximise / close buttons with round Mac-style ones
-/// (red closes, yellow minimises, green zooms). The empty part still drags the window.</summary>
-public class CaptionButtons : LayeredWindow
-{
-    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
-    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
-    [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
-    [DllImport("user32.dll")] static extern bool ReleaseCapture();
-
-    IntPtr target; Rectangle area; Color bg = Color.FromArgb(32, 32, 32); float s = 1;
-    int hover = -1, down = -1, ticks; bool inside, active = true, coverFull; int count = 3; bool canMin = true, canMax = true;
-    readonly Timer watch = new() { Interval = 400 };
-    static readonly HashSet<string> logged = new();
-
-    public CaptionButtons()
-    {
-        Text = "Stella UI Window Buttons";
-        watch.Tick += (_, _) =>
-        {
-            if (target == IntPtr.Zero) { watch.Stop(); return; }
-            if (!IsWindow(target) || IsIconic(target) || !IsWindowVisible(target)) { Away(); return; }
-            if (++ticks % 3 == 0 || coverFull) Resample();
-            bool act = IsActive();
-            if (!Visible) Follow(); else if (act != active) { active = act; Render(); }
-        };
-        MouseMove += (_, e) => { int h = HitIndex(e.Location); if (!inside || h != hover) { inside = true; hover = h; Render(); } };
-        MouseLeave += (_, _) => { inside = false; hover = -1; down = -1; Render(); };
-        MouseDown += OnDown;
-        MouseUp += OnUp;
-        MouseDoubleClick += (_, e) => { if (HitIndex(e.Location) < 0 && target != IntPtr.Zero) PostMessage(target, 0x0112, (IntPtr)(IsZoomed(target) ? 0xF120 : 0xF030), IntPtr.Zero); };
-    }
-
-    protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x08000000; return cp; } }
-    protected override void WndProc(ref Message m)
-    {
-        if (m.Msg == 0x21 /*WM_MOUSEACTIVATE*/) { m.Result = (IntPtr)3 /*MA_NOACTIVATE*/; return; }
-        base.WndProc(ref m);
-    }
-
-    public IntPtr Target => target;
-    public void Attach(IntPtr h) { target = h; Follow(); watch.Start(); }
-    public void Detach() { target = IntPtr.Zero; watch.Stop(); if (Visible) Hide(); }
-    public void Away() { if (Visible) Hide(); }
-
-    /// <summary>The app is in front if its window, or one of its own popups or menus, has the focus.</summary>
-    bool IsActive()
-    {
-        IntPtr f = GetForegroundWindow();
-        if (f == target) return true;
-        if (f == IntPtr.Zero) return false;
-        GetWindowThreadProcessId(f, out uint a); GetWindowThreadProcessId(target, out uint b);
-        return a == b;
-    }
-
-    public void Follow()
-    {
-        if (target == IntPtr.Zero || !App.Settings.MacButtons || !IsWindow(target) || IsIconic(target) || !IsWindowVisible(target)) { Away(); return; }
-        var a = ButtonArea(target);
-        if (a.IsEmpty) { Away(); return; }
-        bool moved = a != area;
-        area = a;
-        active = IsActive();
-        if (!IsHandleCreated) CreateHandle();
-        if (moved || !Visible || sampledFor != target) Sample();
-        Render();
-        if (!Visible) Show();
-        SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
-
-    Rectangle ButtonArea(IntPtr h)
-    {
-        var vb = WindowFx.Bounds(h);
-        if (vb.IsEmpty) return Rectangle.Empty;
-        var mon = Screen.FromHandle(h).Bounds;
-        long st = Native.GetStyle(h);
-        if (App.FullscreenNow && GetForegroundWindow() == h) return Rectangle.Empty;   // Windows says an app is full screen
-        // a resizable window exactly the size of the screen isn't maximised (those hang over the edge): it's full screen
-        if ((st & WS_THICKFRAME) != 0 && GetWindowRect(h, out var fr) && fr.Left == mon.Left && fr.Top == mon.Top && fr.Right == mon.Right && fr.Bottom == mon.Bottom) return Rectangle.Empty;
-        if (vb.Left <= mon.Left && vb.Top <= mon.Top && vb.Right >= mon.Right && vb.Bottom >= mon.Bottom && (st & WS_CAPTION) != WS_CAPTION && (st & 0x01000000 /*WS_MAXIMIZE*/) == 0 && !IsZoomed(h)) return Rectangle.Empty;   // real fullscreen (videos, games, F11), not just maximised
-        uint dpi = 0; try { dpi = GetDpiForWindow(h); } catch { }
-        s = dpi > 0 ? dpi / 96f : DpiScaleAt(new Point(vb.Right - 40, vb.Top + 10));
-        canMin = (st & 0x20000) != 0; canMax = (st & 0x10000) != 0;
-        int tol = (int)(3 * s);
-        bool coversScreen = vb.Left <= mon.Left + tol && vb.Top <= mon.Top + tol && vb.Right >= mon.Right - tol && vb.Bottom >= mon.Bottom - tol;
-        coverFull = coversScreen;
-        // first choice: ask the app where its buttons really are
-        var found = CaptionFinder.Get(h, vb, IsZoomed(h), s, coversScreen ? 0.35 : 3);   // full-screen apps slide their bar in and out: look often
-        if (found.Known && !found.Buttons.IsEmpty)
-        {
-            var fb = found.Buttons;
-            // if the app only told us about some of its buttons (say just Close), widen to all three, same size each
-            int expect = canMin || canMax ? 3 : 1;
-            if (found.Count < expect && fb.Width < 120 * s)
-            {
-                int one = Math.Max(fb.Width / Math.Max(1, found.Count), (int)(40 * s));
-                fb = Rectangle.FromLTRB(Math.Min(fb.Left, fb.Right - one * expect), fb.Top, fb.Right, fb.Bottom);
-            }
-            var ua = Rectangle.Intersect(Rectangle.Inflate(fb, (int)Math.Ceiling(2 * s), (int)Math.Ceiling(1 * s)), vb);
-            if (vb.Right - ua.Right <= 8 * s) ua = Rectangle.FromLTRB(ua.Left, ua.Top, vb.Right, ua.Bottom);
-            if (ua.Top - vb.Top <= 6 * s) ua = Rectangle.FromLTRB(ua.Left, vb.Top, ua.Right, ua.Bottom);
-            btnH = ua.Height;
-            count = expect == 3 || ua.Width >= 90 * s ? 3 : 1;
-            LogArea(h, "asked the app", vb, ua);
-            return ua;
-        }
-        // the app has no visible buttons (or we're still asking) and fills the screen: it's full screen, stay away
-        if (coversScreen && !(found.Known && found.Count < 0)) return Rectangle.Empty;
-        // this app does tell us about its buttons, and right now it has none showing (a full-screen bar slid away): stay hidden
-        if (found.Known && found.EverFound && found.Count == 0) return Rectangle.Empty;
-        Rectangle a = Rectangle.Empty; string how = "fallback";
-        if (DwmGetWindowAttribute(h, 5 /*DWMWA_CAPTION_BUTTON_BOUNDS*/, out RECT cb, 16) == 0 && cb.Width > 30 * s && cb.Height > 12 * s && cb.Height < 80 * s && GetWindowRect(h, out var wr))
-        {
-            a = Rectangle.Intersect(new Rectangle(wr.Left + cb.Left, wr.Top + cb.Top, cb.Width, cb.Height), vb);
-            how = "dwm";
-        }
-        if (a.Width < 30 * s || a.Height < 12 * s)
-        {
-            int n = canMin || canMax ? 3 : 1;
-            // apps built on Chrome (Claude, Discord, VS Code, Edge) use taller buttons than Windows' own
-            bool chromium = ClassOf(h).StartsWith("Chrome_WidgetWin");
-            int bw = (int)Math.Round((chromium ? 50 : 46) * s) * n, bh = (int)Math.Round((chromium ? 44 : IsZoomed(h) ? 30 : 32) * s);
-            a = new Rectangle(vb.Right - bw, vb.Top, bw, bh);
-            how = "fallback";
-        }
-        // cover the whole height of the title strip (some apps' own buttons are taller than Windows' standard ones)
-        btnH = Math.Max(1, a.Bottom - vb.Top);
-        int strip = StripHeight(h, vb, a);
-        bool chrome = ClassOf(h).StartsWith("Chrome_WidgetWin");
-        int want = strip > 0 ? Math.Min(strip, (int)(50 * s)) : chrome ? (int)(44 * s) : a.Bottom - vb.Top;
-        a = Rectangle.FromLTRB(a.Left - (int)(4 * s), vb.Top, vb.Right - (int)(3 * s), Math.Max(a.Bottom, vb.Top + want));
-        count = a.Width >= 90 * s ? 3 : 1;
-        LogArea(h, how, vb, a);
-        return a;
-    }
-
-    void LogArea(IntPtr h, string how, Rectangle vb, Rectangle a)
-    {
-        string cls = ClassOf(h);
-        if (logged.Count < 60 && logged.Add(cls + how + IsZoomed(h) + a.Size))
-            App.LogLine($"window buttons: {cls} ({how}, {(IsZoomed(h) ? "maximised" : "normal")}) window {vb} buttons {a} dpi {s:0.00}");
-    }
-
-    int btnH = 30;
-    IntPtr sampledFor;
-    /// <summary>How tall the title strip is, found by looking down a column just left of the buttons until the colour changes.</summary>
-    int StripHeight(IntPtr h, Rectangle vb, Rectangle a)
-    {
-        int max = (int)(72 * s);
-        int found = -1;
-        // look down the window's last pixel column (we leave it uncovered: there the app's own close button is
-        // just title-bar colour) and a few columns left of the buttons; the deepest run of title-bar colour wins
-        foreach (int x in new[] { vb.Right - (int)(3 * s), a.Left - (int)(8 * s), a.Left - (int)(40 * s) })
-        {
-            try
-            {
-                using var col = new Bitmap(1, max, PixelFormat.Format32bppRgb);
-                using (var g = Graphics.FromImage(col)) g.CopyFromScreen(x, vb.Top, 0, 0, new Size(1, max));
-                var refc = col.GetPixel(0, Math.Min(max - 1, (int)(4 * s)));
-                int y = (int)(4 * s);
-                for (; y < max; y++)
-                {
-                    var c = col.GetPixel(0, y);
-                    if (Math.Abs(c.R - refc.R) + Math.Abs(c.G - refc.G) + Math.Abs(c.B - refc.B) > 30) break;
-                }
-                if (y < max) found = Math.Max(found, y);
-            }
-            catch { }
-        }
-        return found < 0 ? -1 : Math.Min(found, max);
-    }
-
-    /// <summary>Picks up the title bar's colour just left of the buttons, so the cover blends in.</summary>
-    void Sample()
-    {
-        if (target == IntPtr.Zero || area.IsEmpty) return;
-        IntPtr dc = GetDC(IntPtr.Zero);
-        try
-        {
-            // a few points just left of the buttons, along the title strip; the colour seen most wins
-            var votes = new Dictionary<uint, int>();
-            foreach (int dx in new[] { 6, 14, 24 })
-                foreach (int dy in new[] { 4, 10, 18 })
-                {
-                    int x = area.Left - (int)(dx * s), y = area.Top + Math.Min(area.Height - 2, (int)(dy * s));
-                    uint c = GetPixel(dc, x, y);
-                    if (c == 0xFFFFFFFF) continue;
-                    c &= 0xF8F8F8;   // ignore tiny differences
-                    votes[c] = votes.TryGetValue(c, out var n) ? n + 1 : 1;
-                }
-            uint best = 0; int most = 0;
-            foreach (var kv in votes) if (kv.Value > most) { most = kv.Value; best = kv.Key; }
-            if (most > 0)
-            {
-                // use the exact pixel nearest the buttons that matches the winning colour
-                uint exact = GetPixel(dc, area.Left - (int)(6 * s), area.Top + Math.Min(area.Height - 2, (int)(10 * s)));
-                uint c = (exact & 0xF8F8F8) == best ? exact : best;
-                bg = Color.FromArgb((int)(c & 0xFF), (int)((c >> 8) & 0xFF), (int)((c >> 16) & 0xFF));
-            }
-            sampledFor = target;
-        }
-        finally { ReleaseDC(IntPtr.Zero, dc); }
-    }
-
-    public void Resample() { if (target == IntPtr.Zero) return; var a = ButtonArea(target); if (a.IsEmpty) { Away(); return; } if (!Visible || a != area) { Follow(); return; } var old = bg; Sample(); if (old != bg) Render(); }
-
-    RectangleF Circle(int i)
-    {
-        float d = 12.5f * s, gap = 8 * s;
-        float total = count == 3 ? d * 3 + gap * 2 : d;
-        float x0 = (area.Width - total) / 2f, cy = area.Height / 2f;
-        return new RectangleF(x0 + i * (d + gap), cy - d / 2, d, d);
-    }
-
-    int HitIndex(Point p)
-    {
-        for (int i = 0; i < count; i++)
-        {
-            var c = Circle(i); c.Inflate(4 * s, area.Height);
-            if (c.Contains(p)) return i;
-        }
-        return -1;
-    }
-
-    void Render()
-    {
-        if (area.Width <= 0 || area.Height <= 0 || !IsHandleCreated) return;
-        using var bmp = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppPArgb);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(Color.FromArgb(255, bg))) g.FillRectangle(b, 0, 0, area.Width, area.Height);
-            bool light = bg.GetBrightness() > 0.55f;
-            Color[] fill = { Color.FromArgb(255, 95, 87), Color.FromArgb(254, 188, 46), Color.FromArgb(40, 200, 64) };
-            Color[] ink = { Color.FromArgb(110, 10, 6), Color.FromArgb(140, 80, 0), Color.FromArgb(0, 95, 10) };
-            for (int i = 0; i < count; i++)
-            {
-                int kind = count == 1 ? 0 : i;
-                bool enabled = kind == 0 || (kind == 1 ? canMin : canMax);
-                var c = Circle(i);
-                var f = enabled && (active || inside) ? fill[kind] : (light ? Color.FromArgb(205, 205, 205) : Color.FromArgb(85, 85, 90));
-                if (down == i) f = ControlPaint.Dark(f, 0.15f);
-                using (var b = new SolidBrush(f)) g.FillEllipse(b, c);
-                using (var p = new Pen(Color.FromArgb(light ? 45 : 70, 0, 0, 0), 0.8f * s)) g.DrawEllipse(p, c);
-                if (inside && hover >= 0 && enabled)
-                {
-                    using var pen = new Pen(ink[kind], 1.35f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-                    float m = c.Width * 0.3f, cx = c.X + c.Width / 2, cy = c.Y + c.Height / 2;
-                    if (kind == 0) { g.DrawLine(pen, c.X + m, c.Y + m, c.Right - m, c.Bottom - m); g.DrawLine(pen, c.Right - m, c.Y + m, c.X + m, c.Bottom - m); }
-                    else if (kind == 1) g.DrawLine(pen, c.X + m * 0.85f, cy, c.Right - m * 0.85f, cy);
-                    else
-                    {
-                        using var ib = new SolidBrush(ink[kind]);
-                        float q = c.Width * 0.27f;
-                        g.FillPolygon(ib, new[] { new PointF(cx - q, cy - q), new PointF(cx + q * 0.45f, cy - q), new PointF(cx - q, cy + q * 0.45f) });
-                        g.FillPolygon(ib, new[] { new PointF(cx + q, cy + q), new PointF(cx - q * 0.45f, cy + q), new PointF(cx + q, cy - q * 0.45f) });
-                    }
-                }
-            }
-        }
-        SetBitmap(bmp, area.Location);
-    }
-
-    void OnDown(object sender, MouseEventArgs e)
-    {
-        if (e.Button != MouseButtons.Left || target == IntPtr.Zero) return;
-        down = HitIndex(e.Location);
-        if (down >= 0) { Render(); return; }
-        // empty part: behave like the title bar and drag the window
-        ReleaseCapture();
-        var p = Cursor.Position;
-        PostMessage(target, 0xA1 /*WM_NCLBUTTONDOWN*/, (IntPtr)2 /*HTCAPTION*/, (IntPtr)((p.Y << 16) | (p.X & 0xFFFF)));
-    }
-
-    void OnUp(object sender, MouseEventArgs e)
-    {
-        int was = down; down = -1;
-        if (was < 0 || target == IntPtr.Zero) { Render(); return; }
-        if (HitIndex(e.Location) != was) { Render(); return; }
-        var h = target;
-        int kind = count == 1 ? 0 : was;
-        if (kind == 1 && !canMin || kind == 2 && !canMax) { Render(); return; }
-        if (kind != 2 && WindowFx.Effects) WindowFx.Capture(h, true);   // a fresh picture for the animation
-        switch (kind)
-        {
-            case 0: PostMessage(h, 0x0112, (IntPtr)0xF060 /*SC_CLOSE*/, IntPtr.Zero); break;
-            case 1: PostMessage(h, 0x0112, (IntPtr)0xF020 /*SC_MINIMIZE*/, IntPtr.Zero); break;
-            case 2: PostMessage(h, 0x0112, (IntPtr)(IsZoomed(h) ? 0xF120 /*SC_RESTORE*/ : 0xF030 /*SC_MAXIMIZE*/), IntPtr.Zero); break;
-        }
-        hover = -1; inside = false;
-        Render();
-    }
-
-    protected override void Dispose(bool disposing) { if (disposing) watch.Dispose(); base.Dispose(disposing); }
 }

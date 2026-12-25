@@ -10,7 +10,7 @@ using static Frost.Native;
 
 namespace Frost;
 
-/// <summary>A thin translucent bar across the top of the main screen: Frost menu,
+/// <summary>A thin translucent bar across the top of the main screen: Stella menu,
 /// the name of the app you're using, weather, battery and the clock.</summary>
 public class MenuBarWindow : LayeredWindow
 {

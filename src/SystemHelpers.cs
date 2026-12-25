@@ -169,7 +169,7 @@ public static class Startup
     }
 }
 
-/// <summary>Listens for Explorer restarting (it rebuilds the desktop) so Frost can re-attach.</summary>
+/// <summary>Listens for Explorer restarting (it rebuilds the desktop) so Stella UI can re-attach.</summary>
 public class ShellWatcher : NativeWindow, IDisposable
 {
     readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
@@ -241,7 +241,7 @@ public static class DarkMode
         App.Settings.Save();
         Broadcast();
     }
-    /// <summary>On quit, put back whatever the user had before Frost turned dark mode on.</summary>
+    /// <summary>On quit, put back whatever the user had before Stella UI turned dark mode on.</summary>
     public static void Restore()
     {
         if (!App.Settings.DarkMode || App.Settings.OriginalLightApps < 0 || !App.Settings.RestoreThemeOnQuit) return;

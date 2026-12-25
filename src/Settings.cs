@@ -49,8 +49,6 @@ public class Settings
     public bool Notch { get; set; } = true;
     public bool NotchEyes { get; set; }
     public bool NotchAutoHide { get; set; } = true;
-    public bool MacButtons { get; set; } = false;
-    public bool MacButtonsReset { get; set; }
     public bool WindowEffects { get; set; } = true;
     public bool CoolNotifications { get; set; } = true;
     public bool HelloOnStart { get; set; } = true;
@@ -61,16 +59,6 @@ public class Settings
     public bool VibeIntroduced { get; set; }
 
     public static string Folder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StellaUI");
-    /// <summary>Carry settings over from the old Frost name, so pinned apps and choices survive the rename.</summary>
-    public static void MigrateFromFrost()
-    {
-        try
-        {
-            var old = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Frost", "settings.json");
-            if (File.Exists(old) && !File.Exists(FilePath)) { Directory.CreateDirectory(Folder); File.Copy(old, FilePath); }
-        }
-        catch { }
-    }
     static string FilePath => System.IO.Path.Combine(Folder, "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -81,9 +69,7 @@ public class Settings
         catch { }
         s ??= new Settings();
         if (s.DockItems == null || s.DockItems.Count == 0) s.DockItems = DefaultDock();
-        // 0.7.7: back to Windows' own window buttons (the Mac ones stay available in the menu)
         if (!s.VibeIntroduced) { s.LyricStyle = "vibe"; s.VibeIntroduced = true; s.Save(); }
-        if (!s.MacButtonsReset) { s.MacButtons = false; s.MacButtonsReset = true; s.Save(); }
         return s;
     }
 
