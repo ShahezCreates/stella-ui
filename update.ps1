@@ -14,6 +14,9 @@ if (!(Test-Path (Join-Path $repo ".git"))) {
     if (-not $ok) { throw "Couldn't reach GitHub to download the update. Check your internet and run this again." }
     git -C $repo reset --hard FETCH_HEAD
     git -C $repo clean -fd
+    # keep only the newest version on disk (old versions would otherwise pile up in the download folder)
+    git -C $repo reflog expire --expire=now --all 2>$null
+    git -C $repo gc --prune=now --quiet 2>$null
 }
 $new = Join-Path $repo "StellaUI.exe"
 $cur = Join-Path $Install "StellaUI.exe"
