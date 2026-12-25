@@ -11,7 +11,7 @@ import java.util.Locale
 object Weather {
     class Info(
         val temp: Double, val feels: Double, val code: Int, val isDay: Boolean,
-        val wind: Double, val humidity: Int, val hi: Double?, val lo: Double?, val city: String,
+        val humidity: Int, val hi: Double?, val lo: Double?, val city: String,
     ) {
         val category = when (code) {
             0 -> "clear"
@@ -68,7 +68,7 @@ object Weather {
 
     private fun fetch(p: Place, fahrenheit: Boolean): Info? {
         val url = String.format(Locale.US, "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f", p.lat, p.lon) +
-            "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m" +
+            "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m" +
             "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1" +
             if (fahrenheit) "&temperature_unit=fahrenheit" else ""
         return parse(Net.get(url) ?: return null, p.city)
@@ -81,7 +81,7 @@ object Weather {
         fun day(name: String) = d?.optJSONArray(name)?.optDouble(0)?.takeIf { !it.isNaN() }
         return Info(
             c.getDouble("temperature_2m"), c.getDouble("apparent_temperature"), c.getInt("weather_code"), c.getInt("is_day") == 1,
-            c.getDouble("wind_speed_10m"), c.optInt("relative_humidity_2m"), day("temperature_2m_max"), day("temperature_2m_min"), city,
+            c.optInt("relative_humidity_2m"), day("temperature_2m_max"), day("temperature_2m_min"), city,
         )
     }
 
